@@ -159,7 +159,7 @@
                                                 </div>
                                             </div>
 
-                                            <div class="col-md-12">
+                                            <div class="col-md-6">
                                                 <div class="form-group">
                                                     <label for="currency_id"
                                                         class="control-label">{{ trans_choice('accounting::lang.currency', 1) }}</label>
@@ -176,6 +176,22 @@
                                                             <strong>{{ $message }}</strong>
                                                         </span>
                                                     @enderror
+                                                </div>
+                                            </div>
+
+                                            <div class="col-md-6">
+                                                <div class="form-group">
+                                                    <label for="payment_account_id" class="control-label">Link Payment Account</label>
+                                                    <select class="form-control" name="payment_account_id" id="payment_account_id" v-model="payment_account_id">
+                                                        <option value="">— Name match auto (optional override) —</option>
+                                                        <option v-for="pa in payment_accounts" :value="pa.id" :key="pa.id">
+                                                            @{{ pa.name }}<span v-if="pa.account_number"> (@{{ pa.account_number }})</span>
+                                                        </option>
+                                                    </select>
+                                                    <p class="help-block" style="margin:4px 0 0;font-size:12px;">
+                                                        Manual journal entries on this COA will update the linked Payment Account balance.
+                                                        Leave empty to match by the same account name.
+                                                    </p>
                                                 </div>
                                             </div>
                                         </div>
@@ -294,6 +310,8 @@
                 currency_id: parseInt("{{ old('currency_id', $chart_of_account->currency_id) }}"),
                 account_subtype_id: parseInt("{{ old('account_subtype_id', $chart_of_account->account_subtype_id) }}"),
                 detail_type_id: parseInt("{{ old('detail_type_id', $chart_of_account->detail_type_id) }}"),
+                payment_accounts: {!! json_encode($payment_accounts ?? []) !!},
+                payment_account_id: "{{ old('payment_account_id', $chart_of_account->payment_account_id) }}" || "",
                 // receipt: parseInt("{{ old('receipt', $chart_of_account->receipt) }}"),
             },
 

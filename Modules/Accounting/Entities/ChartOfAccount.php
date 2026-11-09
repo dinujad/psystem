@@ -21,6 +21,7 @@ class ChartOfAccount extends Model
         'opening_balance',
         'currency_id',
         'payment_type_id',
+        'payment_account_id',
         'account_subtype_id',
         'detail_type_id',
     ];

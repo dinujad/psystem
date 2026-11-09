@@ -67,7 +67,9 @@ class AccountingServiceProvider extends ServiceProvider
      */
     public function register()
     {
-        //
+        $this->commands([
+            \Modules\Accounting\Console\SyncJournalPaymentAccounts::class,
+        ]);
     }
 
     /**

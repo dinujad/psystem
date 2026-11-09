@@ -161,8 +161,12 @@ class ChartOfAccountController extends Controller
         $account_subtypes = AccountSubtype::forBusiness()->active()->get();
         $account_detail_types = AccountDetailType::forBusiness()->active()->get();
         $chart_of_accounts = ChartOfAccount::forBusiness()->where('active', 1)->orderBy('gl_code')->get();
+        $payment_accounts = \App\Account::where('business_id', session('business.id'))
+            ->where('is_closed', 0)
+            ->orderBy('name')
+            ->get(['id', 'name', 'account_number']);
 
-        return view('accounting::chart_of_account.create', compact('payment_types', 'currencies', 'account_types', 'account_subtypes', 'account_detail_types', 'chart_of_accounts'));
+        return view('accounting::chart_of_account.create', compact('payment_types', 'currencies', 'account_types', 'account_subtypes', 'account_detail_types', 'chart_of_accounts', 'payment_accounts'));
     }
 
     /**
@@ -180,6 +184,7 @@ class ChartOfAccountController extends Controller
             'payment_type_id' => ['sometimes', 'required'],
             'account_subtype_id' => ['required'],
             'detail_type_id' => ['required'],
+            'payment_account_id' => ['nullable', 'integer', 'exists:accounts,id'],
         ]);
 
         try {
@@ -197,6 +202,7 @@ class ChartOfAccountController extends Controller
                 $chart_of_account->opening_balance = $request->opening_balance ?: 0;
                 $chart_of_account->currency_id = $request->currency_id;
                 $chart_of_account->payment_type_id = $request->payment_type_id ?: 1;
+                $chart_of_account->payment_account_id = $request->payment_account_id ?: null;
                 $chart_of_account->account_subtype_id = $request->account_subtype_id;
                 $chart_of_account->detail_type_id = $request->detail_type_id;
                 $chart_of_account->save();
@@ -278,8 +284,12 @@ class ChartOfAccountController extends Controller
         $account_subtypes = AccountSubtype::forBusiness()->active()->get();
         $account_detail_types = AccountDetailType::forBusiness()->active()->get();
         $chart_of_accounts = ChartOfAccount::forBusiness()->where('active', 1)->where('id', '!=', $id)->orderBy('gl_code')->get();
+        $payment_accounts = \App\Account::where('business_id', session('business.id'))
+            ->where('is_closed', 0)
+            ->orderBy('name')
+            ->get(['id', 'name', 'account_number']);
 
-        return view('accounting::chart_of_account.edit', compact('chart_of_account', 'payment_types', 'currencies', 'account_types', 'account_subtypes', 'account_detail_types', 'chart_of_accounts'));
+        return view('accounting::chart_of_account.edit', compact('chart_of_account', 'payment_types', 'currencies', 'account_types', 'account_subtypes', 'account_detail_types', 'chart_of_accounts', 'payment_accounts'));
     }
 
     /**
@@ -298,6 +308,7 @@ class ChartOfAccountController extends Controller
             'payment_type_id' => ['sometimes', 'required'],
             'account_subtype_id' => ['required'],
             'detail_type_id' => ['required'],
+            'payment_account_id' => ['nullable', 'integer', 'exists:accounts,id'],
         ]);
 
         $chart_of_account = ChartOfAccount::findOrFail($id);
@@ -312,6 +323,7 @@ class ChartOfAccountController extends Controller
         $chart_of_account->opening_balance = $request->opening_balance ?: 0;
         $chart_of_account->currency_id = $request->currency_id;
         $chart_of_account->payment_type_id = $request->payment_type_id ?: 1;
+        $chart_of_account->payment_account_id = $request->payment_account_id ?: null;
         $chart_of_account->account_subtype_id = $request->account_subtype_id;
         $chart_of_account->detail_type_id = $request->detail_type_id;
         $chart_of_account->save();

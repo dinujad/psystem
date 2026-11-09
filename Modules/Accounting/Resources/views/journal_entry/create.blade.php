@@ -164,7 +164,8 @@
                                                                     <div class="form-group">
                                                                         <label for="amount"
                                                                             class="control-label">{{ trans_choice('accounting::lang.amount', 1) }}</label>
-                                                                        <input type="number" :name="`journal_entry_data[${index}][amount]`"
+                                                                        <input type="number" step="0.01" min="0.01"
+                                                                            :name="`journal_entry_data[${index}][amount]`"
                                                                             v-model="journal_entry_data[index].amount" id="amount"
                                                                             class="form-control numeric @error('amount') is-invalid @enderror" required>
                                                                     </div>
@@ -257,10 +258,10 @@
                 amount_total() {
                     let sum = 0;
                     for (const el of this.journal_entry_data) {
-                        const amount = el.amount == '' || isNaN(el.amount) ? 0 : parseInt(el.amount);
+                        const amount = el.amount == '' || isNaN(el.amount) ? 0 : parseFloat(el.amount);
                         sum += amount;
                     }
-                    return sum;
+                    return Math.round(sum * 100) / 100;
                 }
             },
 

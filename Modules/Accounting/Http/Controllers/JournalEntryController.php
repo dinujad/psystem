@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\ChartOfAccount;
 use Modules\Accounting\Entities\JournalEntry;
+use Modules\Accounting\Services\JournalPaymentAccountSync;
 use Yajra\DataTables\Facades\DataTables;
 
 class JournalEntryController extends Controller
@@ -207,6 +208,7 @@ class JournalEntryController extends Controller
                 $journal_entry->reversible = 1;
                 $journal_entry->notes = $data['notes'];
                 $journal_entry->save();
+                $debitEntry = $journal_entry;
 
                 //credit account
                 $journal_entry = new JournalEntry();
@@ -227,6 +229,11 @@ class JournalEntryController extends Controller
                 $journal_entry->reversible = 1;
                 $journal_entry->notes = $data['notes'];
                 $journal_entry->save();
+                $creditEntry = $journal_entry;
+
+                $sync = app(JournalPaymentAccountSync::class);
+                $sync->syncEntry($debitEntry);
+                $sync->syncEntry($creditEntry);
 
                 activity()
                     ->on($journal_entry)
@@ -335,6 +342,9 @@ class JournalEntryController extends Controller
 
                 $reversal->save();
                 $savedEntry = $reversal;
+
+                // Opposite payment-account line keeps history (net zero with original)
+                app(JournalPaymentAccountSync::class)->syncEntry($reversal);
             }
 
             if ($savedEntry) {
