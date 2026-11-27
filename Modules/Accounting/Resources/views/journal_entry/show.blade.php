@@ -28,6 +28,23 @@
 
                     @slot('header')
                         <div class="box-tools">
+                            @if ((int) $data->first()->manual_entry === 1 && $data->first()->reversed == 0)
+                                @can('accounting.journal_entries.edit')
+                                    <a href="{{ url('accounting/journal_entry/' . $data->first()->transaction_number . '/edit') }}"
+                                        class="btn btn-default">
+                                        <i class="fa fa-edit"></i> {{ trans_choice('accounting::lang.edit', 1) }}
+                                    </a>
+                                    <a href="#" class="btn btn-danger"
+                                        onclick="event.preventDefault(); if (confirm('Delete this journal entry? This cannot be undone.')) { document.getElementById('delete-journal-entry-show').submit(); }">
+                                        <i class="fa fa-trash"></i> {{ trans_choice('accounting::lang.delete', 1) }}
+                                    </a>
+                                    <form id="delete-journal-entry-show"
+                                        action="{{ url('accounting/journal_entry/' . $data->first()->transaction_number . '/destroy') }}"
+                                        method="post" style="display:none;">
+                                        {{ csrf_field() }}
+                                    </form>
+                                @endcan
+                            @endif
                             @if ($data->first()->reversed == 0 && $data->first()->reversible == 1)
                                 @canany(['accounting.journal_entries.reverse', 'accounting.journal_entries.create'])
                                     <a href="{{ url('accounting/journal_entry/' . $data->first()->transaction_number . '/reverse') }}"

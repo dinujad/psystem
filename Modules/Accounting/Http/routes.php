@@ -46,7 +46,7 @@ Route::group(['middleware' => ['web', 'authh', 'auth', 'SetSessionData', 'langua
         Route::get('{id}/edit', 'JournalEntryController@edit');
         Route::get('{id}/reverse', 'JournalEntryController@reverse');
         Route::post('{id}/update', 'JournalEntryController@update');
-        Route::get('{id}/destroy', 'JournalEntryController@destroy');
+        Route::post('{id}/destroy', 'JournalEntryController@destroy');
     });
 
     //Transactions

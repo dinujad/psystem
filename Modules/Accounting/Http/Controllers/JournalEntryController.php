@@ -80,6 +80,7 @@ class JournalEntryController extends Controller
                 journal_entries.transaction_number,
                 journal_entries.reversed,
                 journal_entries.reversible,
+                journal_entries.manual_entry,
                 business_locations.name business_location,
                 chart_of_accounts.account_type,
                 chart_of_accounts.name account_name,
@@ -267,12 +268,161 @@ class JournalEntryController extends Controller
 
     /**
      * Show the form for editing the specified resource.
-     * @param int $id
+     * @param string $transaction_number
      * @return Response
      */
-    public function edit($id)
+    public function edit($transaction_number)
     {
-        return view('accounting::journal_entry.edit');
+        if (! auth()->user()->can('accounting.journal_entries.edit')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        [$debitEntry, $creditEntry] = $this->findEditableEntries($transaction_number);
+
+        $chart_of_accounts = ChartOfAccount::forBusiness()->where('active', 1)->orderBy('gl_code')->get();
+        $business_locations = BusinessLocation::getDropdownCollection(session('business.id'));
+
+        return view('accounting::journal_entry.edit', compact('debitEntry', 'creditEntry', 'chart_of_accounts', 'business_locations'));
+    }
+
+    /**
+     * Update the specified resource in storage.
+     * @param Request $request
+     * @param string $transaction_number
+     * @return Response
+     */
+    public function update(Request $request, $transaction_number)
+    {
+        if (! auth()->user()->can('accounting.journal_entries.edit')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'location_id' => ['required'],
+            'debit' => ['required', 'different:credit'],
+            'credit' => ['required'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'date' => ['required', 'date'],
+        ]);
+
+        [$debitEntry, $creditEntry] = $this->findEditableEntries($transaction_number);
+
+        try {
+            DB::beginTransaction();
+
+            $date = explode('-', $request->date);
+
+            $debitEntry->location_id = $request->location_id;
+            $debitEntry->chart_of_account_id = $request->debit;
+            $debitEntry->date = $request->date;
+            $debitEntry->month = $date[1];
+            $debitEntry->year = $date[0];
+            $debitEntry->debit = $request->amount;
+            $debitEntry->notes = $request->notes;
+            $debitEntry->save();
+
+            $creditEntry->location_id = $request->location_id;
+            $creditEntry->chart_of_account_id = $request->credit;
+            $creditEntry->date = $request->date;
+            $creditEntry->month = $date[1];
+            $creditEntry->year = $date[0];
+            $creditEntry->credit = $request->amount;
+            $creditEntry->notes = $request->notes;
+            $creditEntry->save();
+
+            $sync = app(JournalPaymentAccountSync::class);
+            $sync->syncEntry($debitEntry);
+            $sync->syncEntry($creditEntry);
+
+            activity()
+                ->on($debitEntry)
+                ->withProperties(['id' => $debitEntry->id, 'transaction_number' => $transaction_number])
+                ->log('Edit Journal Entry');
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return (new FlashService())->onException($e)->redirectBackWithInput();
+        }
+
+        (new FlashService())->onUpdate();
+        return redirect('accounting/journal_entry/'.$transaction_number.'/show');
+    }
+
+    /**
+     * Remove the specified resource from storage.
+     * @param string $transaction_number
+     * @return Response
+     */
+    public function destroy($transaction_number)
+    {
+        if (! auth()->user()->can('accounting.journal_entries.edit')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $entries = $this->findEditableEntries($transaction_number);
+
+        try {
+            DB::beginTransaction();
+
+            $sync = app(JournalPaymentAccountSync::class);
+            foreach ($entries as $entry) {
+                $sync->removeEntry($entry);
+            }
+
+            activity()
+                ->withProperties(['transaction_number' => $transaction_number])
+                ->log('Delete Journal Entry');
+
+            JournalEntry::whereIn('id', collect($entries)->pluck('id'))->delete();
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return (new FlashService())->onException($e)->redirectBackWithInput();
+        }
+
+        (new FlashService())->onDelete();
+        return redirect('accounting/journal_entry');
+    }
+
+    /**
+     * Fetch the debit and credit lines of a manual, non-reversed journal entry
+     * for the current business, or abort if it can't be edited/deleted.
+     * @param string $transaction_number
+     * @return array{0: JournalEntry, 1: JournalEntry}
+     */
+    private function findEditableEntries($transaction_number)
+    {
+        $businessId = session('business.id') ?: session('user.business_id');
+
+        $entries = JournalEntry::query()
+            ->join('business_locations', 'business_locations.id', '=', 'journal_entries.location_id')
+            ->where('journal_entries.transaction_number', $transaction_number)
+            ->where('business_locations.business_id', $businessId)
+            ->select('journal_entries.*')
+            ->get();
+
+        if ($entries->isEmpty()) {
+            abort(404, 'Journal entry not found.');
+        }
+
+        if ((int) $entries->first()->manual_entry !== 1) {
+            abort(403, 'Only manually created journal entries can be edited or deleted.');
+        }
+
+        if ((int) $entries->first()->reversed === 1) {
+            abort(403, 'This journal entry has already been reversed and cannot be edited or deleted.');
+        }
+
+        $debitEntry = $entries->firstWhere(fn ($e) => (float) $e->debit > 0);
+        $creditEntry = $entries->firstWhere(fn ($e) => (float) $e->credit > 0);
+
+        if (! $debitEntry || ! $creditEntry) {
+            abort(422, 'This journal entry is missing its debit or credit line and cannot be edited here.');
+        }
+
+        return [$debitEntry, $creditEntry];
     }
 
     public function reverse($old_transaction_number)

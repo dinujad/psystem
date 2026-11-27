@@ -155,6 +155,26 @@
                                                                         <i class="fas fa-eye"></i>
                                                                         <span>{{ trans_choice('accounting::lang.detail', 2) }}</span>
                                                                     </a>
+                                                                    @if ((int) ($key->manual_entry ?? 0) === 1 && (int) ($key->reversed ?? 0) === 0)
+                                                                        @can('accounting.journal_entries.edit')
+                                                                            <a href="{{ url('accounting/journal_entry/' . $key->transaction_number . '/edit') }}"
+                                                                                class="dropdown-item">
+                                                                                <i class="fas fa-edit"></i>
+                                                                                <span>{{ trans_choice('accounting::lang.edit', 1) }}</span>
+                                                                            </a>
+                                                                            <a href="#"
+                                                                                class="dropdown-item text-danger"
+                                                                                onclick="event.preventDefault(); if (confirm('Delete this journal entry? This cannot be undone.')) { document.getElementById('delete-journal-entry-{{ $key->transaction_number }}').submit(); }">
+                                                                                <i class="fas fa-trash"></i>
+                                                                                <span>{{ trans_choice('accounting::lang.delete', 1) }}</span>
+                                                                            </a>
+                                                                            <form id="delete-journal-entry-{{ $key->transaction_number }}"
+                                                                                action="{{ url('accounting/journal_entry/' . $key->transaction_number . '/destroy') }}"
+                                                                                method="post" style="display:none;">
+                                                                                {{ csrf_field() }}
+                                                                            </form>
+                                                                        @endcan
+                                                                    @endif
                                                                     @if ((int) ($key->reversed ?? 0) === 0 && (int) ($key->reversible ?? 1) === 1)
                                                                         @canany(['accounting.journal_entries.reverse', 'accounting.journal_entries.create'])
                                                                             <a href="{{ url('accounting/journal_entry/' . $key->transaction_number . '/reverse') }}"
