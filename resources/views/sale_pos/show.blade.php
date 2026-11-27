@@ -6,11 +6,56 @@
     </h4>
 </div>
 <div class="modal-body">
+    @php
+      $total_paid = 0;
+      foreach ($sell->payment_lines as $payment_line) {
+        if ($payment_line->is_return == 1) {
+          $total_paid -= $payment_line->amount;
+        } else {
+          $total_paid += $payment_line->amount;
+        }
+      }
+      $total_remaining = $sell->final_total - (string) $total_paid;
+      $payment_status_colors = [
+        'paid' => 'bg-green',
+        'due' => 'bg-red',
+        'partial' => 'bg-yellow',
+        'overdue' => 'bg-red',
+      ];
+    @endphp
     <div class="row">
       <div class="col-xs-12">
           <p class="pull-right"><b>@lang('messages.date'):</b> {{ @format_date($sell->transaction_date) }}</p>
       </div>
     </div>
+    @if($sell->type != 'sales_order')
+    <div class="row">
+      <div class="col-sm-12 col-xs-12">
+        <div class="well well-sm no-shadow" style="border:1px solid #ddd;border-left:4px solid #3c8dbc;margin-bottom:15px;">
+          <div class="row text-center">
+            <div class="col-xs-3">
+              <small class="text-muted">{{ __('sale.payment_status') }}</small><br>
+              <span class="label label-lg @if(!empty($payment_status_colors[$sell->payment_status])) {{ $payment_status_colors[$sell->payment_status] }} @else bg-gray @endif" style="font-size:14px;">
+                @if(!empty($sell->payment_status)){{ __('lang_v1.' . $sell->payment_status) }}@endif
+              </span>
+            </div>
+            <div class="col-xs-3">
+              <small class="text-muted">{{ __('sale.total_payable') }}</small><br>
+              <strong style="font-size:16px;"><span class="display_currency" data-currency_symbol="true">{{ $sell->final_total }}</span></strong>
+            </div>
+            <div class="col-xs-3">
+              <small class="text-muted">{{ __('sale.total_paid') }}</small><br>
+              <strong style="font-size:16px;color:#00a65a;"><span class="display_currency" data-currency_symbol="true">{{ $total_paid }}</span></strong>
+            </div>
+            <div class="col-xs-3">
+              <small class="text-muted">{{ __('sale.total_remaining') }}</small><br>
+              <strong style="font-size:16px;color:#dd4b39;"><span class="display_currency" data-currency_symbol="true">{{ $total_remaining }}</span></strong>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    @endif
     <div class="row">
       @php
         $custom_labels = json_decode(session('business.custom_labels'), true);
@@ -209,9 +254,6 @@
       </div>
     </div>
     <div class="row">
-      @php
-        $total_paid = 0;
-      @endphp
       @if($sell->type != 'sales_order')
       <div class="col-sm-12 col-xs-12">
         <h4>{{ __('sale.payment_info') }}:</h4>
@@ -228,13 +270,6 @@
               <th>{{ __('sale.payment_note') }}</th>
             </tr>
             @foreach($sell->payment_lines as $payment_line)
-              @php
-                if($payment_line->is_return == 1){
-                  $total_paid -= $payment_line->amount;
-                } else {
-                  $total_paid += $payment_line->amount;
-                }
-              @endphp
               <tr>
                 <td>{{ $loop->iteration }}</td>
                 <td>{{ @format_date($payment_line->paid_on) }}</td>
@@ -368,11 +403,7 @@
               <th>{{ __('sale.total_remaining') }}:</th>
               <td></td>
               <td>
-                <!-- Converting total paid to string for floating point substraction issue -->
-                @php
-                  $total_paid = (string) $total_paid;
-                @endphp
-                <span class="display_currency pull-right" data-currency_symbol="true" >{{ $sell->final_total - $total_paid }}</span></td>
+                <span class="display_currency pull-right" data-currency_symbol="true" >{{ $total_remaining }}</span></td>
             </tr>
             @endif
           </table>
