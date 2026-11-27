@@ -66,6 +66,7 @@
                         <th>@lang('lang_v1.contact_no')</th>
                         <th>@lang('sale.location')</th>
                         <th>@lang('lang_v1.total_items')</th>
+                        <th>@lang('sale.total_amount')</th>
                         <th>@lang('lang_v1.added_by')</th>
                         <th>@lang('messages.action')</th>
                     </tr>
@@ -124,7 +125,7 @@ $(document).ready( function(){
             }
         },
         columnDefs: [ {
-            "targets": 7,
+            "targets": 8,
             "orderable": false,
             "searchable": false
         } ],
@@ -135,11 +136,12 @@ $(document).ready( function(){
             { data: 'mobile', name: 'contacts.mobile'},
             { data: 'business_location', name: 'bl.name'},
             { data: 'total_items', name: 'total_items', "searchable": false},
+            { data: 'final_total', name: 'transactions.final_total'},
             { data: 'added_by', name: 'added_by'},
             { data: 'action', name: 'action'}
         ],
         "fnDrawCallback": function (oSettings) {
-            __currency_convert_recursively($('#purchase_table'));
+            __currency_convert_recursively($('#sell_table'));
         }
     });
     
