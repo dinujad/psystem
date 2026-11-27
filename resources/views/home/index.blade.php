@@ -173,6 +173,34 @@
         </div>
         @endif
 
+        @if(!empty($canSeeOutstandingPayments))
+        <div class="tw-px-5 tw-pt-4">
+            <div style="background:#fff;border:1px solid #bfdbfe;border-radius:14px;padding:14px 16px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+                    <div style="font-size:14px;font-weight:800;color:#1e40af;">
+                        <i class="fas fa-file-invoice-dollar"></i> Outstanding invoice payments
+                        <span style="background:#dbeafe;border-radius:999px;padding:2px 8px;font-size:12px;">{{ (int) ($outstandingPaymentsCount ?? 0) }}</span>
+                        <span style="color:#6b7280;font-weight:600;font-size:12px;"> · Rs. {{ number_format((float) ($outstandingPaymentsTotal ?? 0), 0) }} due</span>
+                    </div>
+                    <a href="{{ action([\App\Http\Controllers\SellController::class, 'index'], ['payment_status' => 'due']) }}" style="font-size:12px;font-weight:700;color:#1d4ed8;">View all →</a>
+                </div>
+                @forelse(($outstandingPayments ?? collect()) as $op)
+                    <a href="{{ action([\App\Http\Controllers\SellController::class, 'show'], $op->id) }}" style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #f3f4f6;text-decoration:none;color:inherit;font-size:13px;">
+                        <span>
+                            <strong>{{ $op->customer_name }}</strong>
+                            <span style="color:#6b7280;"> · {{ $op->invoice_no }} @if(!empty($op->mobile)) · {{ $op->mobile }} @endif</span>
+                        </span>
+                        <span style="white-space:nowrap;font-weight:700;color:#1d4ed8;">
+                            Rs. {{ number_format((float) $op->final_total - (float) $op->total_paid, 0) }} due
+                        </span>
+                    </a>
+                @empty
+                    <p style="margin:0;color:#6b7280;font-size:13px;">No outstanding invoice payments.</p>
+                @endforelse
+            </div>
+        </div>
+        @endif
+
         @if (auth()->user()->can('dashboard.data'))
             @if ($is_admin)
                 <div class="tw-px-5 pw-dash-body">

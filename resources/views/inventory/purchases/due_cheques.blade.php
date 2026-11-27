@@ -46,7 +46,14 @@
                class="rmp-btn {{ $filter === 'upcoming' ? 'rmp-btn-active' : 'rmp-btn-secondary' }}">Later</a>
             <a href="{{ route('inventory.purchases.due_cheques', ['filter' => 'all']) }}"
                class="rmp-btn {{ $filter === 'all' ? 'rmp-btn-active' : 'rmp-btn-secondary' }}">All pending</a>
+            <a href="{{ route('inventory.purchases.due_cheques', ['filter' => 'cleared']) }}"
+               class="rmp-btn {{ $filter === 'cleared' ? 'rmp-btn-active' : 'rmp-btn-secondary' }}">Cleared / paid</a>
         </div>
+        @if($filter === 'cleared')
+        <p style="margin:10px 0 0;font-size:12px;color:#6b7280;">
+            These cheques are marked as cleared and won't show as due. If one was cleared by mistake (for example, a cheque recorded before cheque tracking was added was auto-marked as cleared), use "Reopen" to put it back under pending.
+        </p>
+        @endif
 
         <table class="rmp-table">
             <thead>
@@ -90,10 +97,17 @@
                         <td style="display:flex;gap:6px;flex-wrap:wrap;">
                             <a href="{{ route('inventory.purchases.show', $row->purchase_id) }}" class="rmp-btn rmp-btn-secondary" style="padding:6px 10px;">Open</a>
                             @if(!empty($canClear))
-                            <form method="POST" action="{{ route('inventory.purchases.payments.mark_cheque_paid', [$row->purchase_id, $row->id]) }}" onsubmit="return confirm('Mark this cheque as paid?');">
-                                @csrf
-                                <button type="submit" class="rmp-btn rmp-btn-success" style="padding:6px 10px;">Mark paid</button>
-                            </form>
+                                @if($filter === 'cleared')
+                                <form method="POST" action="{{ route('inventory.purchases.payments.reopen_cheque', [$row->purchase_id, $row->id]) }}" onsubmit="return confirm('Reopen this cheque as pending?');">
+                                    @csrf
+                                    <button type="submit" class="rmp-btn rmp-btn-secondary" style="padding:6px 10px;">Reopen</button>
+                                </form>
+                                @else
+                                <form method="POST" action="{{ route('inventory.purchases.payments.mark_cheque_paid', [$row->purchase_id, $row->id]) }}" onsubmit="return confirm('Mark this cheque as paid?');">
+                                    @csrf
+                                    <button type="submit" class="rmp-btn rmp-btn-success" style="padding:6px 10px;">Mark paid</button>
+                                </form>
+                                @endif
                             @endif
                         </td>
                     </tr>
@@ -106,6 +120,8 @@
                                 No cheques due in the next 7 days.
                             @elseif($filter === 'upcoming')
                                 No later pending cheques.
+                            @elseif($filter === 'cleared')
+                                No cleared cheques.
                             @else
                                 No pending cheque payments.
                             @endif

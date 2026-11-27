@@ -122,11 +122,17 @@ class HomeController extends Controller
         $overdueCheques = $canSeeDueCheques ? $this->listPendingPurchaseCheques((int) $business_id, 'overdue', 8) : collect();
         $dueSoonCheques = $canSeeDueCheques ? $this->listPendingPurchaseCheques((int) $business_id, 'due_soon', 8) : collect();
 
+        $canSeeOutstandingPayments = $is_admin || $user->can('sell.view') || $user->can('access_all_sells') || $user->can('view_due_sells_only') || $user->can('view_partial_sells_only');
+        $outstandingPayments = $canSeeOutstandingPayments ? $this->listOutstandingSalePayments((int) $business_id, 8) : collect();
+        $outstandingPaymentsCount = $canSeeOutstandingPayments ? $this->countOutstandingSalePayments((int) $business_id) : 0;
+        $outstandingPaymentsTotal = $canSeeOutstandingPayments ? $this->sumOutstandingSalePayments((int) $business_id) : 0;
+
         if (! auth()->user()->can('dashboard.data')) {
             return view('home.index', compact(
                 'is_admin', 'todoWidget', 'attendanceToday', 'myOt', 'myWork',
                 'canSeeDueCheques', 'dueChequeCount', 'overdueChequeCount', 'dueSoonChequeCount',
-                'rawPurchaseDueCount', 'overdueCheques', 'dueSoonCheques'
+                'rawPurchaseDueCount', 'overdueCheques', 'dueSoonCheques',
+                'canSeeOutstandingPayments', 'outstandingPayments', 'outstandingPaymentsCount', 'outstandingPaymentsTotal'
             ));
         }
 
@@ -306,7 +312,8 @@ class HomeController extends Controller
             'common_settings', 'is_admin', 'showProduction', 'productionStages',
             'activeJobs', 'stageCounts', 'todoWidget', 'attendanceToday', 'myOt', 'myWork',
             'canSeeDueCheques', 'dueChequeCount', 'overdueChequeCount', 'dueSoonChequeCount',
-            'rawPurchaseDueCount', 'overdueCheques', 'dueSoonCheques'
+            'rawPurchaseDueCount', 'overdueCheques', 'dueSoonCheques',
+            'canSeeOutstandingPayments', 'outstandingPayments', 'outstandingPaymentsCount', 'outstandingPaymentsTotal'
         ));
     }
 
@@ -449,6 +456,82 @@ class HomeController extends Controller
             return $count;
         } catch (\Throwable $e) {
             \Log::warning('home raw purchase due count failed: '.$e->getMessage());
+
+            return 0;
+        }
+    }
+
+    private function outstandingSalesBaseQuery(int $businessId)
+    {
+        return Transaction::query()
+            ->where('transactions.business_id', $businessId)
+            ->where('transactions.type', 'sell')
+            ->where('transactions.status', 'final')
+            ->whereIn('transactions.payment_status', ['due', 'partial']);
+    }
+
+    private function listOutstandingSalePayments(int $businessId, int $limit = 8)
+    {
+        try {
+            return $this->outstandingSalesBaseQuery($businessId)
+                ->leftJoin('contacts', 'contacts.id', '=', 'transactions.contact_id')
+                ->leftJoin('transaction_payments', 'transaction_payments.transaction_id', '=', 'transactions.id')
+                ->groupBy(
+                    'transactions.id',
+                    'transactions.invoice_no',
+                    'transactions.transaction_date',
+                    'transactions.final_total',
+                    'contacts.name',
+                    'contacts.mobile',
+                    'contacts.supplier_business_name'
+                )
+                ->orderBy('transactions.transaction_date')
+                ->limit($limit)
+                ->select([
+                    'transactions.id',
+                    'transactions.invoice_no',
+                    'transactions.transaction_date',
+                    'transactions.final_total',
+                    DB::raw('COALESCE(SUM(transaction_payments.amount), 0) as total_paid'),
+                    DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '—') as customer_name"),
+                    'contacts.mobile',
+                ])
+                ->get();
+        } catch (\Throwable $e) {
+            \Log::warning('home outstanding sale payments list failed: '.$e->getMessage());
+
+            return collect();
+        }
+    }
+
+    private function countOutstandingSalePayments(int $businessId): int
+    {
+        try {
+            return (int) $this->outstandingSalesBaseQuery($businessId)->count();
+        } catch (\Throwable $e) {
+            \Log::warning('home outstanding sale payments count failed: '.$e->getMessage());
+
+            return 0;
+        }
+    }
+
+    private function sumOutstandingSalePayments(int $businessId): float
+    {
+        try {
+            $rows = $this->outstandingSalesBaseQuery($businessId)
+                ->leftJoin('transaction_payments', 'transaction_payments.transaction_id', '=', 'transactions.id')
+                ->groupBy('transactions.id', 'transactions.final_total')
+                ->select([
+                    'transactions.final_total',
+                    DB::raw('COALESCE(SUM(transaction_payments.amount), 0) as total_paid'),
+                ])
+                ->get();
+
+            return (float) $rows->sum(function ($row) {
+                return (float) $row->final_total - (float) $row->total_paid;
+            });
+        } catch (\Throwable $e) {
+            \Log::warning('home outstanding sale payments sum failed: '.$e->getMessage());
 
             return 0;
         }

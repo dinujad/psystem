@@ -671,6 +671,7 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::get('/purchases/{purchase}/payments', [\App\Http\Controllers\InventoryPurchaseController::class, 'payments'])->name('purchases.payments');
         Route::post('/purchases/{purchase}/payments', [\App\Http\Controllers\InventoryPurchaseController::class, 'storePayment'])->name('purchases.payments.store');
         Route::post('/purchases/{purchase}/payments/{payment}/mark-cheque-paid', [\App\Http\Controllers\InventoryPurchaseController::class, 'markChequePaid'])->name('purchases.payments.mark_cheque_paid');
+        Route::post('/purchases/{purchase}/payments/{payment}/reopen-cheque', [\App\Http\Controllers\InventoryPurchaseController::class, 'reopenCheque'])->name('purchases.payments.reopen_cheque');
         Route::post('/purchases/{purchase}/receive', [\App\Http\Controllers\InventoryPurchaseController::class, 'markReceived'])->name('purchases.receive');
     });
 

@@ -657,7 +657,7 @@ class InventoryPurchaseController extends Controller
         $filter = request()->get('filter', 'overdue'); // overdue | due_soon | upcoming | all
         $hasCleared = Schema::hasColumn('inventory_purchase_payments', 'cheque_cleared_at');
 
-        $base = InventoryPurchasePayment::query()
+        $uncleared = InventoryPurchasePayment::query()
             ->join('inventory_purchases', 'inventory_purchases.id', '=', 'inventory_purchase_payments.inventory_purchase_id')
             ->leftJoin('contacts', 'contacts.id', '=', 'inventory_purchases.contact_id')
             ->where('inventory_purchases.business_id', $businessId)
@@ -665,7 +665,18 @@ class InventoryPurchaseController extends Controller
             ->whereNotNull('inventory_purchase_payments.cheque_date');
 
         if ($hasCleared) {
-            $base->whereNull('inventory_purchase_payments.cheque_cleared_at');
+            $uncleared->whereNull('inventory_purchase_payments.cheque_cleared_at');
+        }
+
+        $base = clone $uncleared;
+        if ($hasCleared && $filter === 'cleared') {
+            $base = InventoryPurchasePayment::query()
+                ->join('inventory_purchases', 'inventory_purchases.id', '=', 'inventory_purchase_payments.inventory_purchase_id')
+                ->leftJoin('contacts', 'contacts.id', '=', 'inventory_purchases.contact_id')
+                ->where('inventory_purchases.business_id', $businessId)
+                ->where('inventory_purchase_payments.method', 'cheque')
+                ->whereNotNull('inventory_purchase_payments.cheque_date')
+                ->whereNotNull('inventory_purchase_payments.cheque_cleared_at');
         }
 
         $query = (clone $base)
@@ -696,8 +707,8 @@ class InventoryPurchaseController extends Controller
 
         $cheques = $query->get();
 
-        $overdueCount = (clone $base)->whereDate('inventory_purchase_payments.cheque_date', '<', $today)->count();
-        $dueSoonCount = (clone $base)
+        $overdueCount = (clone $uncleared)->whereDate('inventory_purchase_payments.cheque_date', '<', $today)->count();
+        $dueSoonCount = (clone $uncleared)
             ->whereDate('inventory_purchase_payments.cheque_date', '>=', $today)
             ->whereDate('inventory_purchase_payments.cheque_date', '<=', now()->addDays(7)->toDateString())
             ->count();
@@ -740,6 +751,39 @@ class InventoryPurchaseController extends Controller
         });
 
         return back()->with($this->swalFlash('success', 'Cheque paid', 'Cheque marked as paid. Purchase payment status updated.'));
+    }
+
+    /**
+     * Reopen a cheque that was marked paid/cleared by mistake (including cheques the
+     * cheque-tracking migration auto-cleared retroactively), so it shows up as pending again.
+     */
+    public function reopenCheque(InventoryPurchase $purchase, InventoryPurchasePayment $payment)
+    {
+        $this->checkAccess();
+        if (! $this->canCreate()) {
+            abort(403);
+        }
+        $this->assertPurchaseBusiness($purchase);
+        $this->ensurePaymentDetailColumns();
+
+        if ((int) $payment->inventory_purchase_id !== (int) $purchase->id) {
+            abort(404);
+        }
+        if ($payment->method !== 'cheque') {
+            return back()->with($this->swalFlash('error', 'Cannot reopen', 'Only cheque payments can be reopened.'));
+        }
+        if (empty($payment->cheque_cleared_at)) {
+            return back()->with($this->swalFlash('success', 'Already pending', 'Cheque is already pending.'));
+        }
+
+        DB::transaction(function () use ($purchase, $payment) {
+            $payment->cheque_cleared_at = null;
+            $payment->save();
+            $purchase->refreshPaymentStatus();
+            RawMaterialAccounting::syncPayment($purchase->fresh(), $payment->fresh());
+        });
+
+        return back()->with($this->swalFlash('success', 'Cheque reopened', 'Cheque marked as pending again and will now show under Due Cheques.'));
     }
 
     public function storePayment(Request $request, InventoryPurchase $purchase)
