@@ -9,6 +9,7 @@ use DB;
 use Illuminate\Support\Facades\View;
 use Modules\Essentials\Entities\EssentialsAllowanceAndDeduction;
 use Modules\Essentials\Entities\EssentialsAttendance;
+use Modules\Essentials\Entities\EssentialsHoliday;
 use Modules\Essentials\Entities\EssentialsLeave;
 use Modules\Essentials\Entities\EssentialsUserShift;
 use Modules\Essentials\Entities\Shift;
@@ -977,6 +978,40 @@ class EssentialsUtil extends Util
                 return \Carbon::parse($row->clock_in_time)->toDateString().'-'.$row->user_id;
             });
 
+        $leaves = EssentialsLeave::with('leave_type')
+            ->where('business_id', $business_id)
+            ->where('status', 'approved')
+            ->whereDate('start_date', '<=', $end->toDateString())
+            ->whereDate('end_date', '>=', $start->toDateString())
+            ->when($employee_id, function ($query) use ($employee_id) {
+                $query->where('user_id', $employee_id);
+            })
+            ->get();
+
+        $leaveLookup = [];
+        foreach ($leaves as $leave) {
+            $leaveName = ! empty($leave->leave_type) ? $leave->leave_type->leave_type : 'Leave';
+            $leaveStart = \Carbon::parse($leave->start_date)->max($start);
+            $leaveEnd = \Carbon::parse($leave->end_date)->min($end);
+            for ($d = $leaveStart->copy(); $d->lte($leaveEnd); $d->addDay()) {
+                $leaveLookup[$d->toDateString().'-'.$leave->user_id] = $leaveName;
+            }
+        }
+
+        $holidays = EssentialsHoliday::where('business_id', $business_id)
+            ->whereDate('start_date', '<=', $end->toDateString())
+            ->whereDate('end_date', '>=', $start->toDateString())
+            ->get();
+
+        $holidayLookup = [];
+        foreach ($holidays as $holiday) {
+            $holidayStart = \Carbon::parse($holiday->start_date)->max($start);
+            $holidayEnd = \Carbon::parse($holiday->end_date)->min($end);
+            for ($d = $holidayStart->copy(); $d->lte($holidayEnd); $d->addDay()) {
+                $holidayLookup[$d->toDateString()] = $holiday->name ?: 'Holiday';
+            }
+        }
+
         $rows = [];
         $present = 0;
         $absent = 0;
@@ -987,6 +1022,7 @@ class EssentialsUtil extends Util
         for ($day = $start->copy(); $day->lte($end); $day->addDay()) {
             $date = $day->toDateString();
             $weekday = $day->format('l');
+            $holidayName = $holidayLookup[$date] ?? null;
             foreach ($users as $user) {
                 $key = $date.'-'.$user->id;
                 $record = $attendance->get($key);
@@ -998,6 +1034,19 @@ class EssentialsUtil extends Util
                 $shift = ! empty($record) && ! empty($record->shift) ? $record->shift : $shiftCache[$cacheKey];
                 $expected = ! empty($shift);
                 if (empty($record)) {
+                    if ($holidayName) {
+                        $rows[] = $this->reportRow($user, $date, $shift, null, null, 0, 'Holiday: '.$holidayName);
+
+                        continue;
+                    }
+
+                    $leaveType = $leaveLookup[$key] ?? null;
+                    if ($leaveType) {
+                        $rows[] = $this->reportRow($user, $date, $shift, null, null, 0, $leaveType);
+
+                        continue;
+                    }
+
                     if ($include_absent && $expected) {
                         $absent++;
                         $rows[] = $this->reportRow($user, $date, $shift, null, null, 0, 'Absent');
