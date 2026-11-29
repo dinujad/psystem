@@ -276,6 +276,9 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
     Route::get('/sells/quotation-conversion-report', [SellController::class, 'quotationConversionReport'])->name('sells.quotation_conversion_report');
     Route::get('/sells/quotation-conversion-report/stats', [SellController::class, 'getQuotationConversionStats']);
     Route::get('/sells/quotation-conversion-report/dt', [SellController::class, 'getQuotationConversionDatatable']);
+    Route::get('/sells/quotation-conversion-report/search-invoices', [SellController::class, 'searchFinalInvoicesForQuotationLink']);
+    Route::post('/sells/quotation-conversion-report/{quotationId}/link-invoice', [SellController::class, 'linkQuotationToExistingInvoice']);
+    Route::post('/sells/quotation-conversion-report/{quotationId}/mark-expired', [SellController::class, 'markQuotationExpired']);
     Route::resource('sells', SellController::class)->except(['show']);
 
     Route::get('/import-sales', [ImportSalesController::class, 'index']);

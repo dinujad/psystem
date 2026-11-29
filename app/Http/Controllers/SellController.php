@@ -1304,10 +1304,10 @@ class SellController extends Controller
             ->where('transactions.business_id', $businessId)
             ->where('transactions.type', 'sell')
             ->where(function ($q) {
-                // Still a pending quotation or proforma, or closed out because it was
-                // manually linked to a separately-created invoice ...
-                $q->where('transactions.sub_status', 'quotation')
-                    ->orWhere('transactions.sub_status', 'converted')
+                // Still a pending quotation or proforma, closed out because it was
+                // manually linked to a separately-created invoice, or closed out as
+                // expired/dead with no sale ...
+                $q->whereIn('transactions.sub_status', ['quotation', 'converted', 'expired'])
                     // ... or this very row was transformed in place from quotation to
                     // invoice via Convert to Invoice/Proforma (quotation_ref_no set on
                     // itself, and NOT merely referencing another quotation it links to).
@@ -1373,11 +1373,13 @@ class SellController extends Controller
                         ->whereNotNull('transactions.quotation_ref_no');
                 });
         })->count();
+        $expired = (clone $base)->where('transactions.sub_status', 'expired')->count();
 
         return [
             'total' => $total,
             'converted' => $converted,
-            'pending' => $total - $converted,
+            'expired' => $expired,
+            'pending' => $total - $converted - $expired,
             'rate' => $total > 0 ? round(($converted / $total) * 100, 1) : 0,
         ];
     }
@@ -1428,6 +1430,9 @@ class SellController extends Controller
                 if ($row->sub_status === 'converted' || ($row->status === 'final' && ! empty($row->quotation_ref_no))) {
                     return '<span class="label bg-green">Converted to sale</span>';
                 }
+                if ($row->sub_status === 'expired') {
+                    return '<span class="label bg-red">Expired / closed</span>';
+                }
                 if ($row->sub_status === 'proforma') {
                     return '<span class="label bg-yellow">Proforma (pending)</span>';
                 }
@@ -1454,10 +1459,162 @@ class SellController extends Controller
                 return '<span class="display_currency" data-currency_symbol="true">'.$row->final_total.'</span>';
             })
             ->addColumn('action', function ($row) {
-                return '<a href="#" data-href="'.action([\App\Http\Controllers\SellController::class, 'show'], [$row->id]).'" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-info btn-modal" data-container=".view_modal"><i class="fa fa-eye"></i> '.__('messages.view').'</a>';
+                $html = '<div style="display:flex;gap:4px;flex-wrap:wrap;">';
+                $html .= '<a href="#" data-href="'.action([\App\Http\Controllers\SellController::class, 'show'], [$row->id]).'" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-info btn-modal" data-container=".view_modal"><i class="fa fa-eye"></i> '.__('messages.view').'</a>';
+
+                $isTrulyPending = $row->status === 'draft' && $row->sub_status === 'quotation';
+                if ($isTrulyPending) {
+                    $html .= '<button type="button" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-success qcr-link-btn" data-id="'.$row->id.'" data-no="'.e($row->invoice_no).'"><i class="fa fa-link"></i> Link to invoice</button>';
+                    $html .= '<button type="button" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-error qcr-expire-btn" data-id="'.$row->id.'"><i class="fa fa-ban"></i> Mark expired</button>';
+                }
+
+                $html .= '</div>';
+
+                return $html;
             })
             ->rawColumns(['status_label', 'final_total', 'action'])
             ->make(true);
+    }
+
+    /**
+     * Search final (already-invoiced) sales for the "link an old quotation to the
+     * invoice it actually became" cleanup tool. Used by a select2 ajax dropdown.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function searchFinalInvoicesForQuotationLink(Request $request)
+    {
+        if (! auth()->user()->can('quotation.view_all') && ! auth()->user()->can('quotation.view_own')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $business_id = $request->session()->get('user.business_id');
+        $term = trim((string) $request->input('term'));
+
+        $query = Transaction::leftJoin('contacts', 'transactions.contact_id', '=', 'contacts.id')
+            ->where('transactions.business_id', $business_id)
+            ->where('transactions.type', 'sell')
+            ->where('transactions.status', 'final');
+
+        if ($term !== '') {
+            $query->where(function ($q) use ($term) {
+                $q->where('transactions.invoice_no', 'like', "%{$term}%")
+                    ->orWhere('contacts.name', 'like', "%{$term}%")
+                    ->orWhere('contacts.supplier_business_name', 'like', "%{$term}%");
+            });
+        }
+
+        $results = $query->orderBy('transactions.transaction_date', 'desc')
+            ->limit(20)
+            ->get([
+                'transactions.id',
+                'transactions.invoice_no',
+                'transactions.final_total',
+                'transactions.linked_quotation_id',
+                DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '') as customer_name"),
+            ])
+            ->map(function ($row) {
+                $label = $row->invoice_no.' — '.$row->customer_name.' — Rs. '.number_format((float) $row->final_total, 2);
+                if (! empty($row->linked_quotation_id)) {
+                    $label .= ' (already linked to another quotation)';
+                }
+
+                return ['id' => $row->id, 'text' => $label];
+            });
+
+        return ['results' => $results];
+    }
+
+    /**
+     * Cleanup tool: retroactively link an old pending quotation to the final
+     * invoice your team actually issued for it outside the tracked flow, closing
+     * the quotation out as converted.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function linkQuotationToExistingInvoice(Request $request, $quotationId)
+    {
+        if (! auth()->user()->can('quotation.view_all') && ! auth()->user()->can('quotation.view_own')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $data = $request->validate([
+            'invoice_id' => ['required', 'integer'],
+        ]);
+
+        $business_id = $request->session()->get('user.business_id');
+
+        $quotationQuery = Transaction::where('business_id', $business_id)
+            ->where('type', 'sell')
+            ->where('status', 'draft')
+            ->where('sub_status', 'quotation');
+        if (! auth()->user()->can('quotation.view_all')) {
+            $quotationQuery->where('created_by', $request->session()->get('user.id'));
+        }
+        $quotation = $quotationQuery->find($quotationId);
+
+        if (! $quotation) {
+            return ['success' => 0, 'msg' => 'That quotation is no longer pending.'];
+        }
+
+        $invoice = Transaction::where('business_id', $business_id)
+            ->where('type', 'sell')
+            ->where('status', 'final')
+            ->find($data['invoice_id']);
+
+        if (! $invoice) {
+            return ['success' => 0, 'msg' => 'Invoice not found.'];
+        }
+
+        if (! empty($invoice->linked_quotation_id) && (int) $invoice->linked_quotation_id !== (int) $quotation->id) {
+            return ['success' => 0, 'msg' => 'That invoice is already linked to a different quotation.'];
+        }
+
+        DB::transaction(function () use ($quotation, $invoice) {
+            $invoice->quotation_ref_no = $quotation->invoice_no;
+            $invoice->linked_quotation_id = $quotation->id;
+            $invoice->save();
+
+            $quotation->sub_status = 'converted';
+            $quotation->is_quotation = 0;
+            $quotation->save();
+        });
+
+        return ['success' => 1, 'msg' => 'Linked. This quotation now counts as converted.'];
+    }
+
+    /**
+     * Cleanup tool: close out an old pending quotation that never turned into a
+     * sale, so it stops counting as pending in the Conversion Report.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function markQuotationExpired($quotationId)
+    {
+        if (! auth()->user()->can('quotation.view_all') && ! auth()->user()->can('quotation.view_own')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $business_id = request()->session()->get('user.business_id');
+
+        $quotationQuery = Transaction::where('business_id', $business_id)
+            ->where('type', 'sell')
+            ->where('status', 'draft')
+            ->where('sub_status', 'quotation');
+        if (! auth()->user()->can('quotation.view_all')) {
+            $quotationQuery->where('created_by', request()->session()->get('user.id'));
+        }
+        $quotation = $quotationQuery->find($quotationId);
+
+        if (! $quotation) {
+            return ['success' => 0, 'msg' => 'That quotation is no longer pending.'];
+        }
+
+        $quotation->sub_status = 'expired';
+        $quotation->is_quotation = 0;
+        $quotation->save();
+
+        return ['success' => 1, 'msg' => 'Marked as expired / closed.'];
     }
 
     /**
@@ -1526,7 +1683,7 @@ class SellController extends Controller
             } else {
                 $sells->where(function ($q) {
                     $q->whereNull('transactions.sub_status')
-                        ->orWhereNotIn('transactions.sub_status', ['quotation', 'proforma', 'converted']);
+                        ->orWhereNotIn('transactions.sub_status', ['quotation', 'proforma', 'converted', 'expired']);
                 });
 
                 if (! auth()->user()->can('draft.view_all') && auth()->user()->can('draft.view_own')) {
