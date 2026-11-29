@@ -1248,6 +1248,160 @@ class SellController extends Controller
     }
 
     /**
+     * Display the quotation conversion-rate report.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function quotationConversionReport()
+    {
+        if (! auth()->user()->can('quotation.view_all') && ! auth()->user()->can('quotation.view_own')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $business_id = request()->session()->get('user.business_id');
+
+        $business_locations = BusinessLocation::forDropdown($business_id, false);
+        $customers = Contact::customersDropdown($business_id, false);
+        $sales_representative = User::forDropdown($business_id, false, false, true);
+
+        return view('sale_pos.quotation_conversion_report')
+            ->with(compact('business_locations', 'customers', 'sales_representative'));
+    }
+
+    /**
+     * Base query for every transaction that was ever issued as a quotation
+     * (still a quotation, now a proforma, or already converted to a final sale),
+     * identified by the preserved quotation_ref_no link or the live sub_status.
+     */
+    private function quotationConversionBaseQuery(int $businessId)
+    {
+        $query = Transaction::query()
+            ->leftJoin('contacts', 'transactions.contact_id', '=', 'contacts.id')
+            ->join('business_locations as bl', 'transactions.location_id', '=', 'bl.id')
+            ->where('transactions.business_id', $businessId)
+            ->where('transactions.type', 'sell')
+            ->where(function ($q) {
+                $q->where('transactions.sub_status', 'quotation')
+                    ->orWhereNotNull('transactions.quotation_ref_no');
+            });
+
+        if (! auth()->user()->can('quotation.view_all') && auth()->user()->can('quotation.view_own')) {
+            $query->where('transactions.created_by', request()->session()->get('user.id'));
+        }
+
+        $permitted_locations = auth()->user()->permitted_locations();
+        if ($permitted_locations != 'all') {
+            $query->whereIn('transactions.location_id', $permitted_locations);
+        }
+
+        // Issue date = created_at, which is never touched again once a quotation
+        // is converted (transaction_date/invoice_no get overwritten, created_at doesn't),
+        // so it's the one reliable anchor for "quotations issued in this period".
+        if (! empty(request()->input('start_date'))) {
+            $query->whereDate('transactions.created_at', '>=', request()->input('start_date'));
+        }
+        if (! empty(request()->input('end_date'))) {
+            $query->whereDate('transactions.created_at', '<=', request()->input('end_date'));
+        }
+
+        if (! empty(request()->input('location_id'))) {
+            $query->where('transactions.location_id', request()->input('location_id'));
+        }
+
+        if (! empty(request()->input('customer_id'))) {
+            $query->where('transactions.contact_id', request()->input('customer_id'));
+        }
+
+        if (! empty(request()->input('created_by'))) {
+            $query->where('transactions.created_by', request()->input('created_by'));
+        }
+
+        return $query;
+    }
+
+    /**
+     * Quotation count / conversion rate for the filtered period.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function getQuotationConversionStats()
+    {
+        if (! request()->ajax()) {
+            abort(404);
+        }
+
+        $business_id = (int) request()->session()->get('user.business_id');
+
+        $base = $this->quotationConversionBaseQuery($business_id);
+        $total = (clone $base)->count();
+        $converted = (clone $base)->where('transactions.status', 'final')->count();
+
+        return [
+            'total' => $total,
+            'converted' => $converted,
+            'pending' => $total - $converted,
+            'rate' => $total > 0 ? round(($converted / $total) * 100, 1) : 0,
+        ];
+    }
+
+    /**
+     * Datatable listing every quotation (pending, proforma, or converted) for the
+     * conversion-rate report, with a link back and forth between quotation and invoice.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function getQuotationConversionDatatable()
+    {
+        if (! request()->ajax()) {
+            abort(404);
+        }
+
+        $business_id = (int) request()->session()->get('user.business_id');
+
+        $rows = $this->quotationConversionBaseQuery($business_id)
+            ->select([
+                'transactions.id',
+                'transactions.created_at',
+                'transactions.invoice_no',
+                'transactions.quotation_ref_no',
+                'transactions.status',
+                'transactions.sub_status',
+                'transactions.final_total',
+                DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '—') as customer_name"),
+                'bl.name as business_location',
+            ]);
+
+        return Datatables::of($rows)
+            ->editColumn('created_at', function ($row) {
+                return \Carbon\Carbon::parse($row->created_at)->format('d M Y');
+            })
+            ->addColumn('quotation_no', function ($row) {
+                return $row->quotation_ref_no ?: $row->invoice_no;
+            })
+            ->addColumn('status_label', function ($row) {
+                if ($row->status === 'final') {
+                    return '<span class="label bg-green">Converted to sale</span>';
+                }
+                if ($row->sub_status === 'proforma') {
+                    return '<span class="label bg-yellow">Proforma (pending)</span>';
+                }
+
+                return '<span class="label bg-gray">Pending</span>';
+            })
+            ->addColumn('invoice_link', function ($row) {
+                return $row->status === 'final' ? $row->invoice_no : '—';
+            })
+            ->editColumn('final_total', function ($row) {
+                return '<span class="display_currency" data-currency_symbol="true">'.$row->final_total.'</span>';
+            })
+            ->addColumn('action', function ($row) {
+                return '<a href="#" data-href="'.action([\App\Http\Controllers\SellController::class, 'show'], [$row->id]).'" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-info btn-modal" data-container=".view_modal"><i class="fa fa-eye"></i> '.__('messages.view').'</a>';
+            })
+            ->rawColumns(['status_label', 'final_total', 'action'])
+            ->make(true);
+    }
+
+    /**
      * Send the datatable response for draft or quotations.
      *
      * @return \Illuminate\Http\Response

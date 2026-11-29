@@ -273,6 +273,9 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
     Route::get('/sells/quotations', [SellController::class, 'getQuotations']);
     Route::get('/sells/proformas', [SellController::class, 'getProformas']);
     Route::get('/sells/draft-dt', [SellController::class, 'getDraftDatables']);
+    Route::get('/sells/quotation-conversion-report', [SellController::class, 'quotationConversionReport'])->name('sells.quotation_conversion_report');
+    Route::get('/sells/quotation-conversion-report/stats', [SellController::class, 'getQuotationConversionStats']);
+    Route::get('/sells/quotation-conversion-report/dt', [SellController::class, 'getQuotationConversionDatatable']);
     Route::resource('sells', SellController::class)->except(['show']);
 
     Route::get('/import-sales', [ImportSalesController::class, 'index']);
