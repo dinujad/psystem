@@ -139,12 +139,12 @@ $(document).ready( function(){
         } ],
         columns: [
             { data: 'created_at', name: 'transactions.created_at'  },
-            { data: 'quotation_no', name: 'quotation_no', "orderable": false, "searchable": false },
+            { data: 'quotation_no', name: 'quotation_no', "orderable": false },
             { data: 'customer_name', name: 'customer_name', "searchable": false },
             { data: 'business_location', name: 'bl.name'},
             { data: 'final_total', name: 'transactions.final_total'},
             { data: 'status_label', name: 'status_label', "orderable": false, "searchable": false},
-            { data: 'invoice_link', name: 'invoice_link', "orderable": false, "searchable": false},
+            { data: 'invoice_link', name: 'invoice_link', "orderable": false },
             { data: 'action', name: 'action'}
         ],
         "fnDrawCallback": function (oSettings) {

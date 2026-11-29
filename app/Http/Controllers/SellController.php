@@ -699,6 +699,28 @@ class SellController extends Controller
 
         $change_return = $this->dummyPaymentLine;
 
+        $pending_quotations = [];
+        if ($invoice_mode) {
+            $pending_quotations = Transaction::leftJoin('contacts', 'transactions.contact_id', '=', 'contacts.id')
+                ->where('transactions.business_id', $business_id)
+                ->where('transactions.type', 'sell')
+                ->where('transactions.status', 'draft')
+                ->where('transactions.sub_status', 'quotation')
+                ->orderBy('transactions.transaction_date', 'desc')
+                ->get([
+                    'transactions.id',
+                    'transactions.invoice_no',
+                    'transactions.final_total',
+                    DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '') as customer_name"),
+                ])
+                ->mapWithKeys(function ($row) {
+                    $label = $row->invoice_no.' — '.$row->customer_name.' — Rs. '.number_format((float) $row->final_total, 2);
+
+                    return [$row->id => $label];
+                })
+                ->toArray();
+        }
+
         return view('sell.create')
             ->with(compact(
                 'business_details',
@@ -727,7 +749,8 @@ class SellController extends Controller
                 'users',
                 'default_price_group_id',
                 'change_return',
-                'invoice_mode'
+                'invoice_mode',
+                'pending_quotations'
             ));
     }
 
@@ -1281,8 +1304,17 @@ class SellController extends Controller
             ->where('transactions.business_id', $businessId)
             ->where('transactions.type', 'sell')
             ->where(function ($q) {
+                // Still a pending quotation or proforma, or closed out because it was
+                // manually linked to a separately-created invoice ...
                 $q->where('transactions.sub_status', 'quotation')
-                    ->orWhereNotNull('transactions.quotation_ref_no');
+                    ->orWhere('transactions.sub_status', 'converted')
+                    // ... or this very row was transformed in place from quotation to
+                    // invoice via Convert to Invoice/Proforma (quotation_ref_no set on
+                    // itself, and NOT merely referencing another quotation it links to).
+                    ->orWhere(function ($q2) {
+                        $q2->whereNotNull('transactions.quotation_ref_no')
+                            ->whereNull('transactions.linked_quotation_id');
+                    });
             });
 
         if (! auth()->user()->can('quotation.view_all') && auth()->user()->can('quotation.view_own')) {
@@ -1334,7 +1366,13 @@ class SellController extends Controller
 
         $base = $this->quotationConversionBaseQuery($business_id);
         $total = (clone $base)->count();
-        $converted = (clone $base)->where('transactions.status', 'final')->count();
+        $converted = (clone $base)->where(function ($q) {
+            $q->where('transactions.sub_status', 'converted')
+                ->orWhere(function ($q2) {
+                    $q2->where('transactions.status', 'final')
+                        ->whereNotNull('transactions.quotation_ref_no');
+                });
+        })->count();
 
         return [
             'total' => $total,
@@ -1366,9 +1404,11 @@ class SellController extends Controller
                 'transactions.quotation_ref_no',
                 'transactions.status',
                 'transactions.sub_status',
+                'transactions.linked_quotation_id',
                 'transactions.final_total',
                 DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '—') as customer_name"),
                 'bl.name as business_location',
+                DB::raw('(SELECT t2.invoice_no FROM transactions t2 WHERE t2.linked_quotation_id = transactions.id LIMIT 1) as linked_invoice_no'),
             ]);
 
         return Datatables::of($rows)
@@ -1378,8 +1418,14 @@ class SellController extends Controller
             ->addColumn('quotation_no', function ($row) {
                 return $row->quotation_ref_no ?: $row->invoice_no;
             })
+            ->filterColumn('quotation_no', function ($query, $keyword) {
+                $query->where(function ($q) use ($keyword) {
+                    $q->where('transactions.quotation_ref_no', 'like', "%{$keyword}%")
+                        ->orWhere('transactions.invoice_no', 'like', "%{$keyword}%");
+                });
+            })
             ->addColumn('status_label', function ($row) {
-                if ($row->status === 'final') {
+                if ($row->sub_status === 'converted' || ($row->status === 'final' && ! empty($row->quotation_ref_no))) {
                     return '<span class="label bg-green">Converted to sale</span>';
                 }
                 if ($row->sub_status === 'proforma') {
@@ -1389,7 +1435,20 @@ class SellController extends Controller
                 return '<span class="label bg-gray">Pending</span>';
             })
             ->addColumn('invoice_link', function ($row) {
-                return $row->status === 'final' ? $row->invoice_no : '—';
+                if ($row->status === 'final' && ! empty($row->quotation_ref_no)) {
+                    return $row->invoice_no;
+                }
+                if ($row->sub_status === 'converted') {
+                    return $row->linked_invoice_no ?: '—';
+                }
+
+                return '—';
+            })
+            ->filterColumn('invoice_link', function ($query, $keyword) {
+                $query->where(function ($q) use ($keyword) {
+                    $q->where('transactions.invoice_no', 'like', "%{$keyword}%")
+                        ->orWhereRaw('EXISTS (SELECT 1 FROM transactions t2 WHERE t2.linked_quotation_id = transactions.id AND t2.invoice_no LIKE ?)', ["%{$keyword}%"]);
+                });
             })
             ->editColumn('final_total', function ($row) {
                 return '<span class="display_currency" data-currency_symbol="true">'.$row->final_total.'</span>';
@@ -1467,7 +1526,7 @@ class SellController extends Controller
             } else {
                 $sells->where(function ($q) {
                     $q->whereNull('transactions.sub_status')
-                        ->orWhereNotIn('transactions.sub_status', ['quotation', 'proforma']);
+                        ->orWhereNotIn('transactions.sub_status', ['quotation', 'proforma', 'converted']);
                 });
 
                 if (! auth()->user()->can('draft.view_all') && auth()->user()->can('draft.view_own')) {

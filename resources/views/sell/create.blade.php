@@ -249,7 +249,19 @@
 				@if($invoice_mode)
 					<div class="col-sm-3">
 						<div class="form-group">
-							{!! Form::label('quotation_ref_no', 'Quote No') !!}
+							{!! Form::label('linked_quotation_id', 'From Quotation') !!}
+							{!! Form::select('linked_quotation_id', $pending_quotations ?? [], old('linked_quotation_id'), [
+								'class' => 'form-control select2',
+								'id' => 'linked_quotation_id',
+								'style' => 'width:100%',
+								'placeholder' => __('lang_v1.none'),
+							]) !!}
+							<p class="help-block">Select the quotation this invoice is for — links it for the Conversion Report and closes the quotation out. Leave blank if this invoice isn't from an existing quotation.</p>
+						</div>
+					</div>
+					<div class="col-sm-3">
+						<div class="form-group">
+							{!! Form::label('quotation_ref_no', 'Quote No (if not listed above)') !!}
 							{!! Form::text('quotation_ref_no', old('quotation_ref_no'), [
 								'class' => 'form-control',
 								'placeholder' => 'e.g. QTN 0650',

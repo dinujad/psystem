@@ -797,10 +797,17 @@ class AdminSidebarMenu
             if (auth()->user()->can('purchase_n_sell_report.view') || auth()->user()->can('contacts_report.view')
                 || auth()->user()->can('stock_report.view') || auth()->user()->can('tax_report.view')
                 || auth()->user()->can('trending_product_report.view') || auth()->user()->can('sales_representative.view') || auth()->user()->can('register_report.view')
-                || auth()->user()->can('expense_report.view')) {
+                || auth()->user()->can('expense_report.view') || auth()->user()->can('quotation.view_all') || auth()->user()->can('quotation.view_own')) {
                 $menu->dropdown(
                     __('report.reports'),
                     function ($sub) use ($enabled_modules, $is_admin) {
+                        if (auth()->user()->can('quotation.view_all') || auth()->user()->can('quotation.view_own')) {
+                            $sub->url(
+                                action([\App\Http\Controllers\SellController::class, 'quotationConversionReport']),
+                                'Quotation Conversion Report',
+                                ['icon' => '', 'active' => request()->segment(1) == 'sells' && request()->segment(2) == 'quotation-conversion-report']
+                            );
+                        }
                         if (auth()->user()->can('contacts_report.view')) {
                             $sub->url(
                                 action([\App\Http\Controllers\ReportController::class, 'getCustomerSuppliers']) . '?contact_type=customer',

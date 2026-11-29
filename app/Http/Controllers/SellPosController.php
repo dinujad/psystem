@@ -514,6 +514,8 @@ class SellPosController extends Controller
 
                 $transaction = $this->transactionUtil->createSellTransaction($business_id, $input, $invoice_total, $user_id);
 
+                $this->linkQuotationIfSelected($transaction, $business_id, $request->input('linked_quotation_id'));
+
                 //Upload Shipping documents
                 Media::uploadMedia($business_id, $transaction, $request, 'shipping_documents', false, 'shipping_document');
 
@@ -752,6 +754,39 @@ class SellPosController extends Controller
                     ->with('status', $output);
             }
         }
+    }
+
+    /**
+     * When a directly-created invoice is explicitly linked to a pending quotation
+     * (picked from the "Quotation" selector on the Add Sale screen, rather than via
+     * the Convert to Invoice/Proforma buttons), stamp the new invoice with the
+     * quotation's reference number and close the original quotation out as
+     * converted, so the Quotation Conversion Report can count it correctly without
+     * double-counting or leaving the quotation stuck in "Pending".
+     */
+    private function linkQuotationIfSelected(Transaction $transaction, $business_id, $linkedQuotationId): void
+    {
+        if (empty($linkedQuotationId)) {
+            return;
+        }
+
+        $quotation = Transaction::where('business_id', $business_id)
+            ->where('type', 'sell')
+            ->where('sub_status', 'quotation')
+            ->where('status', 'draft')
+            ->find($linkedQuotationId);
+
+        if (! $quotation) {
+            return;
+        }
+
+        $transaction->quotation_ref_no = $quotation->invoice_no;
+        $transaction->linked_quotation_id = $quotation->id;
+        $transaction->save();
+
+        $quotation->sub_status = 'converted';
+        $quotation->is_quotation = 0;
+        $quotation->save();
     }
 
     /**
