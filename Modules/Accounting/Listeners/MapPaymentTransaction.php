@@ -28,12 +28,19 @@ class MapPaymentTransaction
     public function handle($event)
     {
         $payment = $event->transactionPayment;
-        
+        if (! empty($payment->id)) {
+            // Journal posting of the payment (Accounting → AutoPostingService).
+            app(\Modules\Accounting\Services\Posting\PostingQueue::class)->payment($payment->id);
+        }
+
         if(empty($payment->transaction_id)){
             return;
         }
 
         $transaction = Transaction::find($payment->transaction_id);
+        if (empty($transaction)) {
+            return;
+        }
 
         if($transaction->type == 'purchase'){
             $type = 'purchase_payment';

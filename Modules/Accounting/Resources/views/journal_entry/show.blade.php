@@ -18,7 +18,7 @@
 
     <!-- Main content -->
     <section class="content no-print" id="vue-app">
-        @can('product.view')
+        @canany(['accounting.journal_entries.index', 'accounting.journal_entries.create', 'accounting.manage_accounts'])
             <div class="row">
 
                 @component('accounting::components.box')
@@ -53,6 +53,11 @@
                                         <i class="fa fa-undo"></i> {{ trans_choice('accounting::general.reverse', 1) }}
                                     </a>
                                 @endcanany
+                            @elseif (in_array($data->first()->transaction_type, ['loan_disbursement', 'loan_repayment']) && $data->first()->reversed == 0)
+                                @php $loanId = (int) str_replace('loan_', '', (string) $data->first()->transaction_sub_type); @endphp
+                                <a href="{{ url('accounting/loans/' . $loanId) }}" class="btn btn-default">
+                                    <i class="fa fa-university"></i> Managed from Loans ({{ $data->first()->reference }})
+                                </a>
                             @else
                                 <span class="text-danger">
                                     {{ trans_choice('accounting::lang.transaction', 1) }} {{ trans_choice('accounting::general.reversed', 1) }}
@@ -158,7 +163,7 @@
                 @endcomponent
 
             </div>
-        @endcan
+        @endcanany
     </section>
 
 @stop

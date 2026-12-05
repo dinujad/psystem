@@ -19,7 +19,7 @@
     <!-- Main content -->
     <section class="content no-print" id="vue-app">
 
-        @can('product.view')
+        @canany(['accounting.chart_of_accounts.index', 'accounting.manage_accounts'])
             <div class="row">
 
                 @component('accounting::components.box')
@@ -105,11 +105,14 @@
                                                                     @endcan
                                                                     <div class="dropdown-divider"></div>
                                                                     @can('accounting.chart_of_accounts.destroy')
-                                                                        <a href="{{ url('accounting/chart_of_account/' . $key->id . '/destroy') }}"
-                                                                            class="dropdown-item confirm">
-                                                                            <i class="fas fa-trash"></i>
-                                                                            <span>{{ trans_choice('accounting::lang.delete', 1) }}</span>
-                                                                        </a>
+                                                                        <form method="post" action="{{ url('accounting/chart_of_account/' . $key->id . '/destroy') }}"
+                                                                            onsubmit="return confirm('Delete this account? Accounts with entries cannot be deleted — deactivate them instead.');" style="margin:0;">
+                                                                            {{ csrf_field() }}
+                                                                            <button type="submit" class="dropdown-item" style="border:0;background:none;width:100%;text-align:left;">
+                                                                                <i class="fas fa-trash"></i>
+                                                                                <span>{{ trans_choice('accounting::lang.delete', 1) }}</span>
+                                                                            </button>
+                                                                        </form>
                                                                     @endcan
                                                                 </div>
                                                             </div>
@@ -174,11 +177,11 @@
                                                         </td>
 
                                                         <td>
-                                                            <span>{{ $key->opening_balance }}</span>
+                                                            <span>{{ number_format((float) $key->opening_balance, 2) }}</span>
                                                         </td>
 
                                                         <td>
-                                                            <span>{{ $key->current_balance }}</span>
+                                                            <span>{{ number_format((float) $key->current_balance, 2) }}</span>
                                                         </td>
 
                                                     </tr>
@@ -193,7 +196,7 @@
                 @endcomponent
 
             </div>
-        @endcan
+        @endcanany
     </section>
 
 @stop

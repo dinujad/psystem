@@ -17,11 +17,12 @@ Route::group(['middleware' => ['web', 'authh', 'auth', 'SetSessionData', 'langua
 
     /**Accounting routes */
     /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-    Route::get('trial_balance', 'AccountingController@trial_balance');
-    Route::get('ledger', 'AccountingController@ledger');
-    Route::get('balance_sheet', 'AccountingController@balance_sheet');
-    Route::get('profit_and_loss', 'AccountingController@profit_and_loss');
-    Route::get('cash_flow', 'AccountingController@cash_flow');
+    // Old report URLs: the reports live under report/accounting/*.
+    foreach (['trial_balance', 'ledger', 'balance_sheet', 'profit_and_loss', 'cash_flow'] as $oldReport) {
+        Route::get($oldReport, function () use ($oldReport) {
+            return redirect('report/accounting/'.$oldReport.(request()->getQueryString() ? '?'.request()->getQueryString() : ''));
+        });
+    }
 
     //chart of accounts
     Route::prefix('chart_of_account')->group(function () {
@@ -32,7 +33,7 @@ Route::group(['middleware' => ['web', 'authh', 'auth', 'SetSessionData', 'langua
         Route::get('{id}/show', 'ChartOfAccountController@show');
         Route::get('{id}/edit', 'ChartOfAccountController@edit');
         Route::post('{id}/update', 'ChartOfAccountController@update');
-        Route::get('{id}/destroy', 'ChartOfAccountController@destroy');
+        Route::post('{id}/destroy', 'ChartOfAccountController@destroy');
         Route::get('export', 'ChartOfAccountController@export');
     });
 
@@ -67,6 +68,19 @@ Route::group(['middleware' => ['web', 'authh', 'auth', 'SetSessionData', 'langua
         Route::post('store', 'AccountingController@store_transfer');
     });
 
+    //Business loans
+    Route::prefix('loans')->group(function () {
+        Route::get('/', 'LoanController@index');
+        Route::get('create', 'LoanController@create');
+        Route::post('store', 'LoanController@store');
+        Route::get('{id}', 'LoanController@show')->whereNumber('id');
+        Route::get('{id}/edit', 'LoanController@edit')->whereNumber('id');
+        Route::post('{id}/update', 'LoanController@update')->whereNumber('id');
+        Route::post('{id}/destroy', 'LoanController@destroy')->whereNumber('id');
+        Route::post('{id}/payments', 'LoanController@storePayment')->whereNumber('id');
+        Route::post('{id}/payments/{paymentId}/destroy', 'LoanController@destroyPayment')->whereNumber(['id', 'paymentId']);
+    });
+
     //Budget
     Route::prefix('budget')->group(function () {
         Route::get('/', 'BudgetController@index');
@@ -94,6 +108,9 @@ Route::group(['middleware' => ['web', 'authh', 'auth', 'SetSessionData', 'langua
             Route::post('{id}/update', 'AccountingSettingsController@update_account_subtypes');
             Route::delete('{id}/destroy', 'AccountingSettingsController@destroy_account_subtype');
         });
+
+        Route::get('ledger_health', 'LedgerHealthController@index');
+        Route::post('ledger_health/repair', 'LedgerHealthController@repair');
 
         Route::prefix('detail_types')->group(function () {
             Route::get('/', 'AccountingSettingsController@detail_types');

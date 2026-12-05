@@ -12,8 +12,14 @@ use Modules\Accounting\Entities\JournalEntry;
 class JournalPaymentAccountSync
 {
     /**
+     * Journal transaction types whose bank/cash lines also move Payment Account balances.
+     * Loan types are posted by LoanService through JournalPoster.
+     */
+    public const SYNCABLE_TYPES = ['manual_entry', 'transfer_entry', 'loan_disbursement', 'loan_repayment'];
+
+    /**
      * Sync a single journal line to Payment Accounts when the COA matches a payment account.
-     * Only manual_entry (and their reversals which keep the same transaction_type) are synced.
+     * Only SYNCABLE_TYPES (and their reversals, which keep the same transaction_type) are synced.
      */
     public function syncEntry(JournalEntry $entry): ?AccountTransaction
     {
@@ -21,7 +27,7 @@ class JournalPaymentAccountSync
             return null;
         }
 
-        if (($entry->transaction_type ?? '') !== 'manual_entry') {
+        if (! $this->isSyncableType($entry)) {
             return null;
         }
 
@@ -92,7 +98,7 @@ class JournalPaymentAccountSync
 
         foreach ($entries as $entry) {
             try {
-                if (($entry->transaction_type ?? '') !== 'manual_entry') {
+                if (! $this->isSyncableType($entry)) {
                     $skipped++;
                     continue;
                 }
@@ -136,6 +142,11 @@ class JournalPaymentAccountSync
         $name = preg_replace('/\s+/', ' ', $name) ?? $name;
 
         return $name;
+    }
+
+    protected function isSyncableType(JournalEntry $entry): bool
+    {
+        return in_array($entry->transaction_type ?? '', self::SYNCABLE_TYPES, true);
     }
 
     protected function canSync(): bool

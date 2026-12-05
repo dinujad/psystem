@@ -34,6 +34,9 @@ class JournalEntryController extends Controller
      */
     public function index(Request $request)
     {
+        $this->authorizeView();
+        $businessId = (int) session('business.id');
+
         $perPage = $request->per_page ?: 20;
         $orderBy = $request->order_by;
         $orderByDir = $request->order_by_dir;
@@ -42,9 +45,17 @@ class JournalEntryController extends Controller
         $end_date = $request->end_date;
         $location_id = $request->location_id;
         $chart_of_account_id = $request->chart_of_account_id;
-        $data = JournalEntry::leftJoin("business_locations", "business_locations.id", "journal_entries.location_id")
-            ->where('business_locations.business_id', session('business.id'))
-            ->leftJoin("chart_of_accounts", "chart_of_accounts.id", "journal_entries.chart_of_account_id")
+        // Only whitelisted columns can be used for sorting (the value goes straight into SQL).
+        $sortable = ['journal_entries.id', 'journal_entries.date', 'journal_entries.debit', 'journal_entries.credit',
+            'journal_entries.transaction_number', 'business_locations.name', 'chart_of_accounts.name', 'chart_of_accounts.account_type'];
+        if (! in_array($orderBy, $sortable, true)) {
+            $orderBy = null;
+        }
+        $orderByDir = strtolower((string) $orderByDir) === 'asc' ? 'asc' : 'desc';
+
+        $data = JournalEntry::join("chart_of_accounts", "chart_of_accounts.id", "journal_entries.chart_of_account_id")
+            ->where('chart_of_accounts.business_id', $businessId)
+            ->leftJoin("business_locations", "business_locations.id", "journal_entries.location_id")
             ->leftJoin("account_subtypes", "account_subtypes.id", "chart_of_accounts.account_subtype_id")
             ->leftJoin("account_detail_types", "account_detail_types.id", "chart_of_accounts.detail_type_id")
             ->leftJoin("users", "users.id", "journal_entries.created_by_id")
@@ -54,8 +65,11 @@ class JournalEntryController extends Controller
                 $query->orderBy('journal_entries.date', 'desc')
                     ->orderBy('journal_entries.id', 'desc');
             })
-            ->when($end_date, function ($query) use ($start_date, $end_date) {
-                $query->whereBetween("journal_entries.date", [$start_date, $end_date]);
+            ->when($start_date, function ($query) use ($start_date) {
+                $query->where("journal_entries.date", '>=', $start_date);
+            })
+            ->when($end_date, function ($query) use ($end_date) {
+                $query->where("journal_entries.date", '<=', $end_date);
             })
             ->when($location_id, function ($query) use ($location_id) {
                 $query->where("journal_entries.location_id", $location_id);
@@ -64,12 +78,18 @@ class JournalEntryController extends Controller
                 $query->where("journal_entries.chart_of_account_id", $chart_of_account_id);
             })
             ->when($search, function (Builder $query) use ($search) {
-                $query->where('journal_entries.name', 'like', "%$search%");
-                $query->orWhere('journal_entries.id', 'like', "%$search%");
-                $query->orWhere('journal_entries.transaction_number', 'like', "%$search%");
-                $query->orWhere('business_locations.name', 'like', "%$search%");
-                $query->orWhere('users.first_name', 'like', "%$search%");
-                $query->orWhere('users.last_name', 'like', "%$search%");
+                // Grouped, so the OR conditions cannot escape the business filter.
+                $query->where(function (Builder $q) use ($search) {
+                    $q->where('journal_entries.name', 'like', "%$search%")
+                        ->orWhere('journal_entries.id', 'like', "%$search%")
+                        ->orWhere('journal_entries.transaction_number', 'like', "%$search%")
+                        ->orWhere('journal_entries.reference', 'like', "%$search%")
+                        ->orWhere('journal_entries.notes', 'like', "%$search%")
+                        ->orWhere('chart_of_accounts.name', 'like', "%$search%")
+                        ->orWhere('business_locations.name', 'like', "%$search%")
+                        ->orWhere('users.first_name', 'like', "%$search%")
+                        ->orWhere('users.last_name', 'like', "%$search%");
+                });
             })
             ->selectRaw("journal_entries.id,
                 journal_entries.created_by_id,
@@ -90,13 +110,15 @@ class JournalEntryController extends Controller
                 ")
             ->get();
 
-        $chart_of_accounts = ChartOfAccount::all(['id', 'name']);
+        $chart_of_accounts = ChartOfAccount::forBusiness()->orderBy('gl_code')->get(['id', 'name']);
 
         return view('accounting::journal_entry.index', compact('data', 'chart_of_accounts'));
     }
 
     public function get_journal_entries(Request $request)
     {
+        $this->authorizeView();
+
         $start_date = $request->start_date;
         $end_date = $request->end_date;
         $location_id = $request->location_id;
@@ -104,10 +126,13 @@ class JournalEntryController extends Controller
 
         $query = DB::table("journal_entries")
             ->leftJoin("business_locations", "business_locations.id", "journal_entries.location_id")
-            ->leftJoin("chart_of_accounts", "chart_of_accounts.id", "journal_entries.chart_of_account_id")
+            ->join("chart_of_accounts", "chart_of_accounts.id", "journal_entries.chart_of_account_id")
             ->leftJoin("users", "users.id", "journal_entries.created_by_id")
-            ->when($end_date, function ($query) use ($start_date, $end_date) {
-                $query->whereBetween("journal_entries.date", [$start_date, $end_date]);
+            ->when($start_date, function ($query) use ($start_date) {
+                $query->where("journal_entries.date", '>=', $start_date);
+            })
+            ->when($end_date, function ($query) use ($end_date) {
+                $query->where("journal_entries.date", '<=', $end_date);
             })
             ->when($location_id, function ($query) use ($location_id) {
                 $query->where("journal_entries.location_id", $location_id);
@@ -115,7 +140,7 @@ class JournalEntryController extends Controller
             ->when($chart_of_account_id, function ($query) use ($chart_of_account_id) {
                 $query->where("journal_entries.chart_of_account_id", $chart_of_account_id);
             })
-            ->where('business_locations.business_id', session('business.id'))
+            ->where('chart_of_accounts.business_id', session('business.id'))
             ->selectRaw("journal_entries.id,journal_entries.date,journal_entries.debit,journal_entries.credit,journal_entries.transaction_number,business_locations.name business_location,chart_of_accounts.account_type,chart_of_accounts.name account_name,concat(users.first_name,' ',users.last_name) created_by");
         return DataTables::of($query)->editColumn('debit', function ($data) {
             if (!empty($data->debit)) {
@@ -157,6 +182,10 @@ class JournalEntryController extends Controller
      */
     public function create()
     {
+        if (! auth()->user()->can('accounting.journal_entries.create') && ! auth()->user()->can('accounting.manage_accounts')) {
+            abort(403, 'Unauthorized action.');
+        }
+
         $chart_of_accounts = ChartOfAccount::forBusiness()->where('active', 1)->orderBy('gl_code')->get();
         $payment_types = PaymentType::getTypesCollection();
         $business_locations = BusinessLocation::getDropdownCollection(session('business.id'));
@@ -172,80 +201,78 @@ class JournalEntryController extends Controller
      */
     public function store(Request $request)
     {
+        if (! auth()->user()->can('accounting.journal_entries.create') && ! auth()->user()->can('accounting.manage_accounts')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $businessId = (int) session('business.id');
         $request->validate([
-            'location_id' => ['required'],
+            'location_id' => ['required', \Illuminate\Validation\Rule::exists('business_locations', 'id')->where('business_id', $businessId)],
             'currency_id' => ['required'],
-            'journal_entry_data' => ['required', 'array'], // {'debit', 'credit', 'amount', 'notes'}
+            'journal_entry_data' => ['required', 'array', 'min:1'], // {'debit', 'credit', 'amount', 'notes'}
+            'journal_entry_data.*.debit' => ['required', \Illuminate\Validation\Rule::exists('chart_of_accounts', 'id')->where('business_id', $businessId)],
+            'journal_entry_data.*.credit' => ['required', 'different:journal_entry_data.*.debit', \Illuminate\Validation\Rule::exists('chart_of_accounts', 'id')->where('business_id', $businessId)],
+            'journal_entry_data.*.amount' => ['required', 'numeric', 'gt:0'],
             'date' => ['required', 'date'],
+        ], [
+            'journal_entry_data.*.credit.different' => 'The debit and credit account of a line must be different.',
+            'journal_entry_data.*.amount.gt' => 'Every line needs an amount greater than zero.',
         ]);
 
-        foreach ($request->journal_entry_data as $data) {
-            try {
-                DB::beginTransaction();
+        $date = date('Y-m-d', strtotime($request->date));
 
+        // All lines are saved together: if one fails, none are kept.
+        try {
+            DB::beginTransaction();
+
+            foreach ($request->journal_entry_data as $data) {
                 $payment_detail = new PaymentDetail();
                 $payment_detail->created_by_id = Auth::id();
                 $payment_detail->payment_type_id = $request->payment_type_id;
                 $payment_detail->transaction_type = 'journal_manual_entry';
                 $payment_detail->save();
 
-                //debit account
                 $transaction_number = get_uniqid();
-                $journal_entry = new JournalEntry();
-                $journal_entry->created_by_id = Auth::id();
-                $journal_entry->payment_detail_id = $payment_detail->id;
-                $journal_entry->transaction_number = $transaction_number;
-                $journal_entry->location_id = $request->location_id;
-                $journal_entry->currency_id = $request->currency_id;
-                $journal_entry->chart_of_account_id = $data['debit'];
-                $journal_entry->transaction_type = 'manual_entry';
-                $journal_entry->date = $request->date;
-                $date = explode('-', $request->date);
-                $journal_entry->month = $date[1];
-                $journal_entry->year = $date[0];
-                $journal_entry->debit = $data['amount'];
-                $journal_entry->manual_entry = 1;
-                $journal_entry->reversed = 0;
-                $journal_entry->reversible = 1;
-                $journal_entry->notes = $data['notes'];
-                $journal_entry->save();
-                $debitEntry = $journal_entry;
+                [$year, $month] = explode('-', $date);
+                $amount = round((float) $data['amount'], 4);
 
-                //credit account
-                $journal_entry = new JournalEntry();
-                $journal_entry->created_by_id = Auth::id();
-                $journal_entry->transaction_number = $transaction_number;
-                $journal_entry->payment_detail_id = $payment_detail->id;
-                $journal_entry->location_id = $request->location_id;
-                $journal_entry->currency_id = $request->currency_id;
-                $journal_entry->chart_of_account_id = $data['credit'];
-                $journal_entry->transaction_type = 'manual_entry';
-                $journal_entry->date = $request->date;
-                $date = explode('-', $request->date);
-                $journal_entry->month = $date[1];
-                $journal_entry->year = $date[0];
-                $journal_entry->credit = $data['amount'];
-                $journal_entry->manual_entry = 1;
-                $journal_entry->reversed = 0;
-                $journal_entry->reversible = 1;
-                $journal_entry->notes = $data['notes'];
-                $journal_entry->save();
-                $creditEntry = $journal_entry;
+                $lines = [];
+                foreach (['debit', 'credit'] as $side) {
+                    $journal_entry = new JournalEntry();
+                    $journal_entry->created_by_id = Auth::id();
+                    $journal_entry->payment_detail_id = $payment_detail->id;
+                    $journal_entry->transaction_number = $transaction_number;
+                    $journal_entry->location_id = $request->location_id;
+                    $journal_entry->currency_id = $request->currency_id;
+                    $journal_entry->chart_of_account_id = $data[$side];
+                    $journal_entry->transaction_type = 'manual_entry';
+                    $journal_entry->date = $date;
+                    $journal_entry->month = $month;
+                    $journal_entry->year = $year;
+                    $journal_entry->{$side} = $amount;
+                    $journal_entry->manual_entry = 1;
+                    $journal_entry->reversed = 0;
+                    $journal_entry->reversible = 1;
+                    $journal_entry->notes = $data['notes'] ?? null;
+                    $journal_entry->save();
+                    $lines[] = $journal_entry;
+                }
 
                 $sync = app(JournalPaymentAccountSync::class);
-                $sync->syncEntry($debitEntry);
-                $sync->syncEntry($creditEntry);
+                foreach ($lines as $line) {
+                    $sync->syncEntry($line);
+                }
 
                 activity()
-                    ->on($journal_entry)
-                    ->withProperties(['id' => $journal_entry->id])
+                    ->on($lines[1])
+                    ->withProperties(['id' => $lines[1]->id])
                     ->log('Create Journal Entry');
-
-                DB::commit();
-            } catch (\Exception $e) {
-                DB::rollBack();
-                return (new FlashService())->onException($e)->redirectBackWithInput();
             }
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return (new FlashService())->onException($e)->redirectBackWithInput();
         }
 
         (new FlashService())->onSave();
@@ -259,10 +286,20 @@ class JournalEntryController extends Controller
      */
     public function show($id)
     {
+        $this->authorizeView();
+
         $data = JournalEntry::where('transaction_number', $id)
+            ->whereHas('chart_of_account', function ($q) {
+                $q->where('business_id', session('business.id'));
+            })
             ->with('chart_of_account')
-            ->with('business_location') //Filtered by business_id session
+            ->with('business_location')
+            ->orderBy('id')
             ->get();
+        if ($data->isEmpty()) {
+            abort(404);
+        }
+
         return view('accounting::journal_entry.show', compact('data'));
     }
 
@@ -297,10 +334,11 @@ class JournalEntryController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
+        $businessId = (int) session('business.id');
         $request->validate([
-            'location_id' => ['required'],
-            'debit' => ['required', 'different:credit'],
-            'credit' => ['required'],
+            'location_id' => ['required', \Illuminate\Validation\Rule::exists('business_locations', 'id')->where('business_id', $businessId)],
+            'debit' => ['required', 'different:credit', \Illuminate\Validation\Rule::exists('chart_of_accounts', 'id')->where('business_id', $businessId)],
+            'credit' => ['required', \Illuminate\Validation\Rule::exists('chart_of_accounts', 'id')->where('business_id', $businessId)],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'date' => ['required', 'date'],
         ]);
@@ -480,7 +518,9 @@ class JournalEntryController extends Controller
                 $reversal->year = $dateParts[0];
                 $reversal->reference = $key->reference ?: $old_transaction_number;
                 $reversal->manual_entry = $key->manual_entry;
-                $reversal->reversed = 0;
+                // Original and reversal lines are both marked reversed so they cancel out
+                // and every balance/report (which skip reversed lines) stays correct.
+                $reversal->reversed = 1;
                 $reversal->reversible = 0;
                 $reversal->notes = trim('Reversal of '.$old_transaction_number.($key->notes ? ' — '.$key->notes : ''));
 
@@ -519,5 +559,16 @@ class JournalEntryController extends Controller
 
         return redirect('accounting/journal_entry/'.$newTransactionNumber.'/show')
             ->with('transaction_number', $newTransactionNumber);
+    }
+
+    private function authorizeView(): void
+    {
+        $user = auth()->user();
+        foreach (['accounting.journal_entries.index', 'accounting.journal_entries.create', 'accounting.manage_accounts'] as $permission) {
+            if ($user->can($permission)) {
+                return;
+            }
+        }
+        abort(403, 'Unauthorized action.');
     }
 }

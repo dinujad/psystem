@@ -18,7 +18,7 @@
 
     <!-- Main content -->
     <section class="content no-print" id="vue-app">
-        @can('product.view')
+        @canany(['accounting.chart_of_accounts.edit', 'accounting.manage_accounts'])
             <div class="row">
 
                 @component('accounting::components.box')
@@ -283,7 +283,7 @@
                 @endcomponent
 
             </div>
-        @endcan
+        @endcanany
     </section>
 
 @stop

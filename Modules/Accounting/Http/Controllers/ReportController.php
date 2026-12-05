@@ -16,6 +16,7 @@ use Modules\Accounting\Entities\ChartOfAccount;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\Transaction;
 use Modules\Accounting\Services\BudgetService;
+use Modules\Accounting\Services\FinancialReportService;
 
 class ReportController extends Controller
 {
@@ -37,271 +38,152 @@ class ReportController extends Controller
 
     public function trial_balance(Request $request)
     {
-        $start_date = $request->start_date ?: $this->default_start_date;
-        $end_date = $request->end_date ?: $this->default_end_date;
-        $location_id = $request->location_id;
-        $data = [];
-        $currency_code = currency_code();
-        $business_locations = BusinessLocation::getDropdownCollection(session('business.id'));
-        $account_types = ChartOfAccount::getAccountTypes();
-        $data = DB::table("chart_of_accounts")->join("journal_entries", "journal_entries.chart_of_account_id", "chart_of_accounts.id")->join("business_locations", "journal_entries.location_id", "business_locations.id")->when($start_date, function ($query) use ($start_date, $end_date) {
-            $query->whereBetween('journal_entries.date', [$start_date, $end_date]);
-        })->when($location_id, function ($query) use ($location_id) {
-            $query->where('journal_entries.location_id', $location_id);
-        })->where('chart_of_accounts.active', 1)
-            ->where('chart_of_accounts.business_id', session('business.id'))
-            ->selectRaw("chart_of_accounts.name,chart_of_accounts.gl_code,chart_of_accounts.account_type,business_locations.name business_location,SUM(journal_entries.debit) debit,SUM(journal_entries.credit) credit")
-            ->groupBy("chart_of_accounts.id")
-            ->get();
+        $this->authorizeReport('accounting.reports.trial_balance');
+        [$from, $to, $location] = $this->period($request);
+        $report = $this->reports()->trialBalance($this->businessId(), $from, $to, $location);
 
-        $compact_data = compact(
-            'start_date',
-            'end_date',
-            'location_id',
-            'data',
-            'business_locations',
-            'currency_code',
-            'account_types'
-        );
-
-
-        if (!empty($start_date)) {
-            //check if we should download
-            if ($request->download) {
-                $view = view('accounting::report.trial_balance_pdf', $compact_data);
-                $file_name = trans_choice('accounting::general.trial_balance', 1) . '(' . $start_date . ' to ' . $end_date . ')';
-
-                if ($request->type == 'pdf') {
-                    $pdf = PDF::loadView(theme_view_file('accounting::report.trial_balance_pdf'), $compact_data);
-                    return $pdf->download("$file_name.pdf");
-                } elseif ($request->type == 'excel_2007') {
-                    return Excel::download(new AccountingExport($view), "$file_name.xlsx");
-                } elseif ($request->type == 'excel') {
-                    return Excel::download(new AccountingExport($view), "$file_name.xls");
-                } elseif ($request->type == 'csv') {
-                    return Excel::download(new AccountingExport($view), "$file_name.csv");
-                }
-            }
-        }
-
-        return view('accounting::report.trial_balance', $compact_data);
+        return $this->render($request, 'trial_balance', 'Trial Balance', compact('report') + [
+            'start_date' => $from, 'end_date' => $to, 'location_id' => $location,
+        ]);
     }
 
-    //cash flow statement
     public function cash_flow(Request $request)
     {
-        $start_date = $request->start_date ?: $this->default_start_date;
-        $end_date = $request->end_date ?: $this->default_end_date;
-        $location_id = $request->location_id;
-        $data = [];
-        $business_locations = BusinessLocation::getDropdownCollection(session('business.id'));
-        $currency_code = currency_code();
-        $account_types = ChartOfACcount::getAccountTypes();
+        $this->authorizeReport('accounting.reports.cash_flow');
+        [$from, $to, $location] = $this->period($request);
+        $report = $this->reports()->cashFlow($this->businessId(), $from, $to, $location);
 
-        $data = DB::table("chart_of_accounts")
-            ->leftJoin('journal_entries', function ($join) use ($end_date) {
-                $join->on('journal_entries.chart_of_account_id', '=', 'chart_of_accounts.id')
-                    ->when($end_date, function ($query) use ($end_date) {
-                        $query->where('journal_entries.date', '<=', $end_date);
-                    });
-            })
-            ->leftJoin('business_locations', function ($join) use ($location_id) {
-                $join->on('journal_entries.location_id', '=', 'business_locations.id')
-                    ->when($location_id, function ($query) use ($location_id) {
-                        $query->where('journal_entries.location_id', $location_id);
-                    });
-            })
-            ->where('chart_of_accounts.active', 1)
-            ->where('chart_of_accounts.business_id', session('business.id'))
-            ->selectRaw("chart_of_accounts.name,chart_of_accounts.gl_code,chart_of_accounts.account_type,business_locations.name business_location,SUM(journal_entries.debit) debit,SUM(journal_entries.credit) credit")
-            ->groupBy("chart_of_accounts.id")
-            ->orderBy('account_type')
-            ->get();
-
-        $compact_data = compact('start_date', 'end_date', 'location_id', 'data', 'business_locations', 'currency_code', 'account_types');
-
-        //check if we should download
-        if ($request->download) {
-            $view = view(
-                'accounting::report.cash_flow_pdf',
-                $compact_data
-            );
-
-            if ($request->type == 'pdf') {
-                $pdf = PDF::loadView(theme_view_file('accounting::report.cash_flow_pdf'), $compact_data);
-                return $pdf->download(trans_choice('accounting::general.cash_flow', 1) . '.pdf');
-            } elseif ($request->type == 'excel_2007') {
-                return Excel::download(new AccountingExport($view), trans_choice('accounting::general.cash_flow', 1) . '.xlsx');
-            } elseif ($request->type == 'excel') {
-                return Excel::download(new AccountingExport($view), trans_choice('accounting::general.cash_flow', 1) . '.xls');
-            } elseif ($request->type == 'csv') {
-                return Excel::download(new AccountingExport($view), trans_choice('accounting::general.cash_flow', 1) . '.csv');
-            }
-        }
-
-        return view(
-            'accounting::report.cash_flow',
-            $compact_data
-        );
+        return $this->render($request, 'cash_flow', 'Cash Flow Statement', compact('report') + [
+            'start_date' => $from, 'end_date' => $to, 'location_id' => $location,
+        ]);
     }
-    //income statement
+
     public function profit_and_loss(Request $request)
     {
-        $start_date = $request->start_date ?: $this->default_start_date;
-        $end_date = $request->end_date ?: $this->default_end_date;
-        $location_id = $request->location_id;
-        $account_types = ['income', 'expense'];
-        $data = DB::table("chart_of_accounts")->join("journal_entries", "journal_entries.chart_of_account_id", "chart_of_accounts.id")->join("business_locations", "journal_entries.location_id", "business_locations.id")->when($start_date, function ($query) use ($start_date, $end_date) {
-            $query->whereBetween('journal_entries.date', [$start_date, $end_date]);
-        })->when($location_id, function ($query) use ($location_id) {
-            $query->where('journal_entries.location_id', $location_id);
-        })->where('chart_of_accounts.active', 1)->whereIn('chart_of_accounts.account_type', $account_types)
-            ->where('chart_of_accounts.business_id', session('business.id'))
-            ->selectRaw("chart_of_accounts.name,chart_of_accounts.gl_code,chart_of_accounts.account_type,business_locations.name business_location,SUM(journal_entries.debit) debit,SUM(journal_entries.credit) credit")
-            ->groupBy("chart_of_accounts.id")->orderBy('account_type')
-            ->get();
-        $business_locations = BusinessLocation::getDropdownCollection(session('business.id'));
-        $currency_code = currency_code();
-        $compact_data = compact(
-            'start_date',
-            'end_date',
-            'location_id',
-            'data',
-            'business_locations',
-            'currency_code',
-            'account_types'
-        );
+        $this->authorizeReport('accounting.reports.income_statement');
+        [$from, $to, $location] = $this->period($request);
+        $report = $this->reports()->profitAndLoss($this->businessId(), $from, $to, $location);
 
-        if (!empty($start_date)) {
-            //check if we should download
-            if ($request->download) {
-                $view = view('accounting::report.profit_and_loss_pdf', $compact_data);
-                if ($request->type == 'pdf') {
-                    $pdf = PDF::loadView(theme_view_file('accounting::report.profit_and_loss_pdf'), $compact_data);
-                    return $pdf->download(trans_choice('accounting::report.profit_and_loss', 1) . '(' . $start_date . ' to ' . $end_date . ').pdf');
-                } elseif ($request->type == 'excel_2007') {
-                    return Excel::download(new AccountingExport($view), trans_choice('accounting::report.profit_and_loss', 1) . '(' . $start_date . ' to ' . $end_date . ').xlsx');
-                } elseif ($request->type == 'excel') {
-                    return Excel::download(new AccountingExport($view), trans_choice('accounting::report.profit_and_loss', 1) . '(' . $start_date . ' to ' . $end_date . ').xls');
-                } elseif ($request->type == 'csv') {
-                    return Excel::download(new AccountingExport($view), trans_choice('accounting::report.profit_and_loss', 1) . '(' . $start_date . ' to ' . $end_date . ').csv');
-                }
-            }
-        }
-        return view('accounting::report.profit_and_loss', $compact_data);
+        return $this->render($request, 'profit_and_loss', 'Profit and Loss', compact('report') + [
+            'start_date' => $from, 'end_date' => $to, 'location_id' => $location,
+        ]);
     }
 
-    //balance sheet
     public function balance_sheet(Request $request)
     {
-        $end_date = $request->end_date ?: $this->default_end_date;
-        $location_id = $request->location_id;
-        $data = [];
-        $business_locations = BusinessLocation::getDropdownCollection(session('business.id'));
-        $currency_code = currency_code();
-        $account_types = ['asset', 'equity', 'liability'];
+        $this->authorizeReport('accounting.reports.balance_sheet');
+        [, $to, $location] = $this->period($request);
+        $report = $this->reports()->balanceSheet($this->businessId(), $to, $location);
 
-        if (!empty($end_date)) {
-            $data = DB::table("chart_of_accounts")
-                ->leftJoin('journal_entries', function ($join) use ($end_date) {
-                    $join->on('journal_entries.chart_of_account_id', '=', 'chart_of_accounts.id')
-                        ->when($end_date, function ($query) use ($end_date) {
-                            $query->where('journal_entries.date', '<=', $end_date);
-                        });
-                })
-                ->leftJoin('business_locations', function ($join) use ($location_id) {
-                    $join->on('journal_entries.location_id', '=', 'business_locations.id')
-                        ->when($location_id, function ($query) use ($location_id) {
-                            $query->where('journal_entries.location_id', $location_id);
-                        });
-                })
-                ->leftJoin('account_subtypes', 'account_subtypes.account_type', '=', 'chart_of_accounts.account_type')
-                ->where('chart_of_accounts.active', 1)
-                ->whereIn('chart_of_accounts.account_type', ['asset', 'equity', 'liability'])
-                ->selectRaw("chart_of_accounts.name,
-                            chart_of_accounts.gl_code,
-                            chart_of_accounts.account_type,
-                            account_subtypes.id account_subtype_id,
-                            account_subtypes.name account_subtype,
-                            business_locations.name business_location,
-                            journal_entries.debit,journal_entries.credit")
-                ->where('chart_of_accounts.business_id', session('business.id'))
-                ->groupBy("chart_of_accounts.id")
-                ->orderBy('account_type')
-                ->get();
-
-            $compact_data = compact('end_date', 'location_id', 'data', 'business_locations', 'currency_code', 'account_types');
-
-            //check if we should download
-            if ($request->download) {
-                $view = view('accounting::report.balance_sheet_pdf', $compact_data);
-                if ($request->type == 'pdf') {
-                    $pdf = PDF::loadView(theme_view_file('accounting::report.balance_sheet_pdf'), $compact_data);
-                    return $pdf->download(trans_choice('accounting::general.balance_sheet', 1) . '(' . $end_date . ').pdf');
-                } elseif ($request->type == 'excel_2007') {
-                    return Excel::download(new AccountingExport($view), trans_choice('accounting::general.balance_sheet', 1) . '(' . $end_date . ').xlsx');
-                } elseif ($request->type == 'excel') {
-                    return Excel::download(new AccountingExport($view), trans_choice('accounting::general.balance_sheet', 1) . '(' . $end_date . ').xls');
-                } elseif ($request->type == 'csv') {
-                    return Excel::download(new AccountingExport($view), trans_choice('accounting::general.balance_sheet', 1) . '(' . $end_date . ').csv');
-                }
-            }
-        }
-
-        return view('accounting::report.balance_sheet', $compact_data);
+        return $this->render($request, 'balance_sheet', 'Balance Sheet', compact('report') + [
+            'end_date' => $to, 'location_id' => $location,
+        ]);
     }
 
     public function ledger(Request $request)
     {
-        $start_date = $request->start_date ?: $this->default_start_date;
-        $end_date = $request->end_date ?: $this->default_end_date;
-        $location_id = $request->location_id;
-        $data = [];
-        $business_locations = BusinessLocation::getDropdownCollection(session('business.id'));
-        $currency_code = currency_code();
-        $account_types = ChartOfAccount::getAccountTypes();
+        $this->authorizeReport('accounting.reports.ledger');
+        [$from, $to, $location] = $this->period($request);
+        $accountId = (int) $request->input('account_id');
 
-        $data = DB::table("chart_of_accounts")
-            ->leftJoin('journal_entries', function ($join) use ($end_date) {
-                $join->on('journal_entries.chart_of_account_id', '=', 'chart_of_accounts.id')
-                    ->when($end_date, function ($query) use ($end_date) {
-                        $query->where('journal_entries.date', '<=', $end_date);
-                    });
-            })
-            ->leftJoin('business_locations', function ($join) use ($location_id) {
-                $join->on('journal_entries.location_id', '=', 'business_locations.id')
-                    ->when($location_id, function ($query) use ($location_id) {
-                        $query->where('journal_entries.location_id', $location_id);
-                    });
-            })
-            ->leftJoin('account_subtypes', 'account_subtypes.id', '=', 'chart_of_accounts.account_subtype_id')
-            ->where('chart_of_accounts.active', 1)
-            ->where('chart_of_accounts.business_id', session('business.id'))
-            ->selectRaw("chart_of_accounts.name,chart_of_accounts.gl_code,chart_of_accounts.account_type,business_locations.name business_location,SUM(journal_entries.debit) debit,SUM(journal_entries.credit) credit, account_subtypes.name account_subtype, account_subtypes.id account_subtype_id")
-            ->groupBy("chart_of_accounts.id")
-            ->orderBy('account_type')
-            ->get();
+        $data = [
+            'start_date' => $from,
+            'end_date' => $to,
+            'location_id' => $location,
+            'account_id' => $accountId ?: null,
+            'accounts' => ChartOfAccount::forBusiness()->orderBy('name')->get(['id', 'name', 'gl_code']),
+            'detail' => null,
+            'summary' => collect(),
+        ];
 
-        $account_subtype_ids = $data->pluck('account_subtype_id')->unique();
-        $account_subtypes = AccountSubtype::forBusiness()->whereIn('id', $account_subtype_ids)->active()->get();
+        if ($accountId) {
+            $data['detail'] = $this->reports()->accountLedger($this->businessId(), $accountId, $from, $to, $location);
+            if (empty($data['detail']['account'])) {
+                abort(404);
+            }
+        } else {
+            $data['summary'] = $this->reports()->ledgerSummary($this->businessId(), $from, $to, $location);
+        }
 
-        $compact_data = compact('start_date', 'end_date', 'location_id', 'data', 'business_locations', 'currency_code', 'account_types', 'account_subtypes');
-        //check if we should download
+        $title = $accountId ? 'General Ledger — '.$data['detail']['account']->name : 'General Ledger';
+
+        return $this->render($request, 'ledger', $title, $data);
+    }
+
+    /** [start_date, end_date, location_id] from the request, with sensible defaults. */
+    private function period(Request $request): array
+    {
+        $from = $this->validDate($request->input('start_date')) ?: $this->default_start_date;
+        $to = $this->validDate($request->input('end_date')) ?: $this->default_end_date;
+        if ($from > $to) {
+            [$from, $to] = [$to, $from];
+        }
+
+        $location = $request->input('location_id');
+        if (! empty($location)) {
+            $allowed = BusinessLocation::where('business_id', $this->businessId())->where('id', $location)->exists();
+            $location = $allowed ? (int) $location : null;
+        }
+
+        return [$from, $to, $location ?: null];
+    }
+
+    private function validDate($value): ?string
+    {
+        if (empty($value)) {
+            return null;
+        }
+        $time = strtotime((string) $value);
+
+        return $time ? date('Y-m-d', $time) : null;
+    }
+
+    /** Screen view, or PDF / Excel / CSV download when ?download=1&type=... */
+    private function render(Request $request, string $key, string $title, array $data)
+    {
+        $data['report_title'] = $title;
+        $data['report_key'] = $key;
+        $data['table_view'] = 'accounting::report.tables.'.$key;
+        $data['business_locations'] = BusinessLocation::getDropdownCollection($this->businessId());
+        $data['location_name'] = ! empty($data['location_id'])
+            ? BusinessLocation::where('id', $data['location_id'])->value('name')
+            : 'All locations';
+
         if ($request->download) {
-            $view = view('accounting::report.ledger_pdf', $compact_data);
+            $file = $title.' ('.(isset($data['start_date']) ? $data['start_date'].' to ' : '').$data['end_date'].')';
+            $file = preg_replace('/[^\w\-\s\(\)\.]/u', '', $file);
 
-            if ($request->type == 'pdf') {
-                $pdf = PDF::loadView(theme_view_file('accounting::report.ledger_pdf'), $compact_data);
-                return $pdf->download(trans_choice('accounting::general.ledger', 1) . '.pdf');
-            } elseif ($request->type == 'excel_2007') {
-                return Excel::download(new AccountingExport($view), trans_choice('accounting::general.ledger', 1) . '.xlsx');
-            } elseif ($request->type == 'excel') {
-                return Excel::download(new AccountingExport($view), trans_choice('accounting::general.ledger', 1) . '.xls');
-            } elseif ($request->type == 'csv') {
-                return Excel::download(new AccountingExport($view), trans_choice('accounting::general.ledger', 1) . '.csv');
+            switch ($request->type) {
+                case 'pdf':
+                    return PDF::loadView('accounting::report.financial_pdf', $data)->download($file.'.pdf');
+                case 'excel_2007':
+                    return Excel::download(new AccountingExport(view('accounting::report.financial_pdf', $data)), $file.'.xlsx');
+                case 'excel':
+                    return Excel::download(new AccountingExport(view('accounting::report.financial_pdf', $data)), $file.'.xls');
+                case 'csv':
+                    return Excel::download(new AccountingExport(view('accounting::report.financial_pdf', $data)), $file.'.csv');
             }
         }
-        return view('accounting::report.ledger', $compact_data);
+
+        return view('accounting::report.financial', $data);
+    }
+
+    private function reports(): FinancialReportService
+    {
+        return app(FinancialReportService::class);
+    }
+
+    private function businessId(): int
+    {
+        return (int) (session('business.id') ?: session('user.business_id'));
+    }
+
+    private function authorizeReport(string $permission): void
+    {
+        $user = auth()->user();
+        if (! $user->can($permission) && ! $user->can('accounting.manage_accounts')) {
+            abort(403, 'Unauthorized action.');
+        }
     }
 
     public function accounts_receivable_ageing_summary(Request $request)
@@ -571,6 +453,7 @@ class ReportController extends Controller
 
     public function journal(Request $request)
     {
+        $this->authorizeReport('accounting.reports.ledger');
         $start_date = $request->start_date ?: $this->default_start_date;
         $end_date = $request->end_date ?: $this->default_end_date;
         $location_id = $request->location_id;
@@ -594,7 +477,11 @@ class ReportController extends Controller
             ->when($chart_of_account_id, function ($query) use ($chart_of_account_id) {
                 $query->where("journal_entries.chart_of_account_id", $chart_of_account_id);
             })
-            ->where('business_locations.business_id', session('business.id'))
+            ->where('chart_of_accounts.business_id', session('business.id'))
+            ->where('journal_entries.reversed', 0)
+            ->orderBy('journal_entries.date')
+            ->orderBy('journal_entries.transaction_number')
+            ->orderBy('journal_entries.id')
             ->selectRaw("journal_entries.id,journal_entries.created_by_id,journal_entries.location_id,journal_entries.date,journal_entries.debit,journal_entries.credit,journal_entries.transaction_number,business_locations.name business_location,chart_of_accounts.account_type,chart_of_accounts.name account_name,concat(users.first_name,' ',users.last_name) created_by, account_subtypes.name account_subtype, account_detail_types.name account_detail_type")
             ->get();
 

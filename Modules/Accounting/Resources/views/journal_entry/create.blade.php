@@ -20,7 +20,7 @@
 
     <!-- Main content -->
     <section class="content no-print" id="vue-app">
-        @can('product.view')
+        @canany(['accounting.journal_entries.create', 'accounting.manage_accounts'])
             <div class="row">
 
                 @component('accounting::components.box')
@@ -229,7 +229,7 @@
                 @endcomponent
 
             </div>
-        @endcan
+        @endcanany
     </section>
 
 @stop

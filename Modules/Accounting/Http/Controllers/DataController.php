@@ -25,6 +25,11 @@ class DataController extends Controller
             ['value' => 'accounting.journal_entries.create', 'label' => 'Create Journal Entries'],
             ['value' => 'accounting.journal_entries.edit', 'label' => 'Edit Journal Entries'],
             ['value' => 'accounting.journal_entries.reverse', 'label' => 'Reverse Journal Entries'],
+            ['value' => 'accounting.loans.view', 'label' => 'View Business Loans'],
+            ['value' => 'accounting.loans.create', 'label' => 'Add Business Loans'],
+            ['value' => 'accounting.loans.edit', 'label' => 'Edit Business Loans'],
+            ['value' => 'accounting.loans.delete', 'label' => 'Delete Business Loans'],
+            ['value' => 'accounting.loans.record_payment', 'label' => 'Record / Delete Loan Repayments'],
             ['value' => 'accounting.map_transactions', 'label' => 'Map Sales / Purchase / Expense Transactions'],
             ['value' => 'accounting.view_transfer', 'label' => 'View Transfers'],
             ['value' => 'accounting.add_transfer', 'label' => 'Add Transfers'],
@@ -34,6 +39,7 @@ class DataController extends Controller
             ['value' => 'accounting.reports.trial_balance', 'label' => 'View Trial Balance'],
             ['value' => 'accounting.reports.income_statement', 'label' => 'View Income Statement'],
             ['value' => 'accounting.reports.ledger', 'label' => 'View Ledger'],
+            ['value' => 'accounting.reports.cash_flow', 'label' => 'View Cash Flow'],
         ];
     }
 

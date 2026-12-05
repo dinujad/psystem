@@ -28,18 +28,19 @@
                                         'accounting/settings/account_subtypes' => ' ' . trans_choice('accounting::general.account_subtype', 2),
                                         'accounting/settings/detail_types' => ' ' . trans_choice('accounting::general.detail_type', 2),
                                     ];
-                                    
-                                    function isActiveTab($url)
-                                    {
-                                        $first_three_segments = request()->segment(1) . '/' . request()->segment(2) . '/' . request()->segment(3);
-                                        return $first_three_segments == $url;
+                                    if (auth()->user()->can('accounting.manage_accounts')) {
+                                        $nav_items['accounting/settings/ledger_health'] = ' Ledger health';
                                     }
+                                    
+                                    $isActiveTab = function ($url) {
+                                        return request()->segment(1) . '/' . request()->segment(2) . '/' . request()->segment(3) == $url;
+                                    };
                                 @endphp
 
                                 {{-- Loop through the nav items to print the side nav --}}
                                 @foreach ($nav_items as $url => $label)
                                     <a href="{{ url($url) }}"
-                                        class="list-group-item text-center @if (isActiveTab($url)) active @endif">
+                                        class="list-group-item text-center @if ($isActiveTab($url)) active @endif">
                                         {{ $label }}
                                     </a>
                                 @endforeach

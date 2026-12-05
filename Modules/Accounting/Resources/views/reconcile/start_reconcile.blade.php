@@ -25,6 +25,7 @@
             <input type="hidden" name="ending_balance" id="ending_balance" v-model="ending_balance">
             <input type="hidden" name="difference" id="difference" v-model="difference">
             <input type="hidden" name="chart_of_account_id" id="chart_of_account_id" v-model="chart_of_account_id">
+            <input type="hidden" name="ending_date" value="{{ $ending_date }}">
         </form>
 
         <div class="row">
@@ -65,7 +66,7 @@
                                                                 <div class="money-field">
                                                                     <div class="inlineBlock">
                                                                         <div class="ha-numeral medium">{{ $currency_code }}
-                                                                            {{ number_format($ending_balance) }}</div>
+                                                                            {{ number_format((float) $ending_balance, 2) }}</div>
                                                                         <div class="ha-numeral description">
                                                                             <span>{{ strtoupper(trans('accounting::general.statement_ending_balance')) }}</span>
                                                                         </div>
@@ -80,7 +81,7 @@
                                                                     <div class="inlineBlock">
                                                                         <div class="ha-numeral medium" id="cleared_balance_amount">
                                                                             {{ $currency_code }}
-                                                                            {{ number_format($chart_of_account->current_balance) }}</div>
+                                                                            {{ number_format($book_balance, 2) }}</div>
                                                                         <div class="ha-numeral description">
                                                                             <span>{{ strtoupper(trans('accounting::general.cleared_balance')) }}</span>
                                                                         </div>
@@ -111,7 +112,7 @@
                                                                     <div class="inlineBlock">
                                                                         <div class="ha-numeral" id="beginning_balance_amount">
                                                                             {{ $currency_code }}
-                                                                            {{ number_format($opening_balance) }}</div>
+                                                                            {{ number_format((float) $opening_balance, 2) }}</div>
                                                                         <div class="ha-numeral description">
                                                                             <span>{{ strtoupper(trans('accounting::general.beginning_balance')) }}</span>
                                                                         </div>
@@ -127,7 +128,7 @@
                                                                 <div class="money-field">
                                                                     <div class="inlineBlock">
                                                                         <div class="ha-numeral" id="payment_amount">{{ $currency_code }}
-                                                                            {{ number_format($total_debit) }}</div>
+                                                                            {{ number_format($total_debit, 2) }}</div>
                                                                         <div class="ha-numeral description">
                                                                             <span id="count_payments">{{ $currency_code }} {{ $no_debit }}
                                                                                 {{ strtoupper(trans_choice('accounting::lang.payment', 2)) }}</span>
@@ -144,7 +145,7 @@
                                                                 <div class="money-field">
                                                                     <div class="inlineBlock">
                                                                         <div class="ha-numeral" id="deposit_amount">{{ $currency_code }}
-                                                                            {{ number_format($total_credit) }}</div>
+                                                                            {{ number_format($total_credit, 2) }}</div>
                                                                         <div class="ha-numeral description">
                                                                             <span id="count_deposit">{{ $currency_code }} {{ $no_credit }}
                                                                                 {{ strtoupper(trans_choice('accounting::lang.deposit', 2)) }}</span>
@@ -164,7 +165,7 @@
                                                 <div class="money-field">
                                                     <div class="inlineBlock">
                                                         <div class="ha-numeral medium" id="difference_amount">{{ $currency_code }}
-                                                            {{ number_format($difference) }} </div>
+                                                            {{ number_format($difference, 2) }} </div>
                                                         <div class="ha-numeral description">
                                                             <span
                                                                 class="tool-tipped">{{ strtoupper(trans_choice('accounting::general.difference', 1)) }}</span>
@@ -197,40 +198,23 @@
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                @php
-                                                    //group the results
-                                                    $total_debit = 0;
-                                                    $total_credit = 0;
-                                                @endphp
-                                                @foreach ($chart_of_account->journal_entries_not_reversed as $key)
-                                                    @php
-                                                        //group the results
-                                                        $total_debit = $total_debit + $key->debit;
-                                                        $total_credit = $total_credit + $key->credit;
-                                                    @endphp
+                                                @foreach ($entries as $key)
                                                     <tr>
                                                         <td>{{ $key->date }}</td>
                                                         <td>{{ $chart_of_account->gl_code }}</td>
                                                         <td>{{ $key->notes }}</td>
-                                                        <td style="text-align:right">
-                                                            {{ number_format($key->debit, 2) }}
-                                                        </td>
-                                                        <td style="text-align:right">
-                                                            {{ number_format($key->credit, 2) }}
-                                                        </td>
-                                                        <td style="text-align:right">
-                                                            {{ number_format($total_credit - $total_debit, 2) }}
-                                                        </td>
+                                                        <td style="text-align:right">{{ $key->debit ? number_format($key->debit, 2) : '' }}</td>
+                                                        <td style="text-align:right">{{ $key->credit ? number_format($key->credit, 2) : '' }}</td>
+                                                        <td style="text-align:right">{{ number_format($key->balance, 2) }}</td>
                                                     </tr>
                                                 @endforeach
                                             </tbody>
                                             <tfoot>
                                                 <tr>
-                                                    <td colspan="3"><b>{{ trans_choice('accounting::lang.total', 1) }} ({{ $currency_code }})</b>
-                                                    </td>
+                                                    <td colspan="3"><b>{{ trans_choice('accounting::lang.total', 1) }} ({{ $currency_code }})</b></td>
                                                     <td style="text-align:right"><b>{{ number_format($total_debit, 2) }}</b></td>
                                                     <td style="text-align:right"><b>{{ number_format($total_credit, 2) }}</b></td>
-                                                    <td style="text-align:right"><b>{{ number_format($total_credit - $total_debit, 2) }}</b></td>
+                                                    <td style="text-align:right"><b>{{ number_format($book_balance, 2) }}</b></td>
                                                 </tr>
                                             </tfoot>
                                         </table>

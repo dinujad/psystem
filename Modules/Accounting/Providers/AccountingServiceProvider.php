@@ -58,6 +58,8 @@ class AccountingServiceProvider extends ServiceProvider
         Event::listen(\App\Events\TransactionPaymentAdded::class, \Modules\Accounting\Listeners\MapPaymentTransaction::class);
         Event::listen(\App\Events\TransactionPaymentUpdated::class, \Modules\Accounting\Listeners\MapPaymentTransaction::class);
         Event::listen(\App\Events\TransactionPaymentDeleted::class, \Modules\Accounting\Listeners\MapPaymentTransaction::class);
+
+        $this->registerAutoPosting();
     }
 
     /**
@@ -67,9 +69,43 @@ class AccountingServiceProvider extends ServiceProvider
      */
     public function register()
     {
+        $this->app->singleton(\Modules\Accounting\Services\AccountProvisioner::class);
+        $this->app->singleton(\Modules\Accounting\Services\Posting\PostingQueue::class);
+
         $this->commands([
             \Modules\Accounting\Console\SyncJournalPaymentAccounts::class,
+            \Modules\Accounting\Console\RepairLedger::class,
         ]);
+    }
+
+    /**
+     * Keep the journal in step with sales, purchases, expenses and payments:
+     * any save or delete queues the record, and the queue posts it once after
+     * the response (see PostingQueue / AutoPostingService).
+     */
+    protected function registerAutoPosting()
+    {
+        $queue = function () {
+            return $this->app->make(\Modules\Accounting\Services\Posting\PostingQueue::class);
+        };
+
+        $onTransaction = function ($transaction) use ($queue) {
+            if (\Modules\Accounting\Services\Posting\AutoPostingService::handles($transaction->type ?? null)) {
+                $queue()->transaction($transaction->id);
+            }
+        };
+        \App\Transaction::saved($onTransaction);
+        \App\Transaction::deleted($onTransaction);
+
+        $onPayment = function ($payment) use ($queue) {
+            $queue()->payment($payment->id);
+        };
+        \App\TransactionPayment::saved($onPayment);
+        \App\TransactionPayment::deleted($onPayment);
+
+        $this->app->terminating(function () use ($queue) {
+            $queue()->flush();
+        });
     }
 
     /**

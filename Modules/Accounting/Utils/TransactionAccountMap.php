@@ -3,11 +3,8 @@
 namespace Modules\Accounting\Utils;
 
 use App\Transaction;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\ChartOfAccount;
-use Modules\Accounting\Entities\JournalEntry;
-use Modules\Accounting\Entities\PaymentDetail;
 
 class TransactionAccountMap
 {
@@ -31,13 +28,13 @@ class TransactionAccountMap
 
     public function categoryFromType(?string $type): ?string
     {
-        if ($type === 'sell') {
+        if (in_array($type, ['sell', 'sell_return'], true)) {
             return 'sale';
         }
         if (in_array($type, ['expense', 'expense_refund'], true)) {
             return 'expense';
         }
-        if ($type === 'purchase') {
+        if (in_array($type, ['purchase', 'purchase_return'], true)) {
             return 'purchase';
         }
         if ($type === 'purchase_order') {
@@ -66,49 +63,32 @@ class TransactionAccountMap
         ]);
     }
 
+    /**
+     * Post a new or changed transaction. Posting happens after the request through
+     * the PostingQueue (model events normally queue it already).
+     */
     public function mapNew($transaction): void
     {
-        if (empty($transaction) || ! empty($transaction->journal_entry_id)) {
-            return;
-        }
-        if (in_array($transaction->status, ['draft', 'quotation'], true)) {
-            return;
-        }
-
-        $category = $this->categoryFromType($transaction->type);
-        if (empty($category) || empty($transaction->business_id)) {
-            return;
-        }
-
-        $default = $this->defaultFor((int) $transaction->business_id, $category);
-        if (empty($default)) {
-            return;
-        }
-
-        try {
-            $this->mapOne(
-                $transaction,
-                (int) $default['chart_of_account_id'],
-                (string) $default['map_type'],
-                null,
-                $category
-            );
-        } catch (\Throwable $e) {
-            report($e);
+        if (! empty($transaction->id)) {
+            app(\Modules\Accounting\Services\Posting\PostingQueue::class)->transaction($transaction->id);
         }
     }
 
+    /** Post every not-yet-posted transaction of a category now; returns how many were posted. */
     public function mapUnmapped(int $businessId, string $category, string $mapType, int $accountId, ?string $notes): int
     {
+        $engine = app(\Modules\Accounting\Services\Posting\AutoPostingService::class);
         $count = 0;
 
         $this->unmappedQuery($businessId, $category)
             ->orderBy('id')
-            ->chunkById(100, function ($rows) use ($accountId, $mapType, $notes, $category, &$count) {
+            ->chunkById(200, function ($rows) use ($engine, &$count) {
                 foreach ($rows as $row) {
                     try {
-                        $this->mapOne($row, $accountId, $mapType, $notes, $category);
-                        $count++;
+                        $engine->syncTransaction((int) $row->id);
+                        if (! empty(Transaction::where('id', $row->id)->value('journal_entry_id'))) {
+                            $count++;
+                        }
                     } catch (\Throwable $e) {
                         report($e);
                     }
@@ -168,24 +148,16 @@ class TransactionAccountMap
         }
     }
 
+    /** Remove the automatic journal lines of one transaction (and its payments). */
     public function unmapOne($transaction): bool
     {
-        $transaction = $transaction instanceof Transaction
-            ? $transaction
-            : Transaction::find($transaction->id ?? $transaction);
-
-        if (empty($transaction) || empty($transaction->journal_entry_id)) {
+        $id = $transaction instanceof Transaction ? $transaction->id : ($transaction->id ?? $transaction);
+        $row = Transaction::find($id);
+        if (empty($row) || empty($row->journal_entry_id)) {
             return false;
         }
 
-        $entry = JournalEntry::find($transaction->journal_entry_id);
-        if (! empty($entry)) {
-            $entry->reversed = 1;
-            $entry->save();
-        }
-
-        $transaction->journal_entry_id = null;
-        $transaction->save();
+        app(\Modules\Accounting\Services\Posting\AutoPostingService::class)->removeTransaction((int) $row->id);
 
         return true;
     }
@@ -208,71 +180,27 @@ class TransactionAccountMap
         return $count;
     }
 
+    /**
+     * Post one transaction to a chosen account (the account is kept for it on later edits).
+     * $mapType is ignored: the debit/credit side follows the transaction type.
+     */
     public function mapOne($transaction, int $accountId, string $mapType, ?string $notes, string $category): void
     {
-        $transaction = $transaction instanceof Transaction
-            ? $transaction
-            : Transaction::find($transaction->id ?? null);
-
-        if (empty($transaction) || ! empty($transaction->journal_entry_id) || empty($transaction->location_id)) {
+        $id = $transaction instanceof Transaction ? $transaction->id : ($transaction->id ?? null);
+        if (empty($id) || $category === 'purchase_order') {
             return;
         }
 
         $account = ChartOfAccount::find($accountId);
-        if (empty($account)) {
+        $row = Transaction::find($id);
+        if (empty($account) || empty($row) || (int) $account->business_id !== (int) $row->business_id) {
             return;
         }
-        if (! empty($account->business_id) && (int) $account->business_id !== (int) $transaction->business_id) {
-            return;
-        }
 
-        $currencyId = DB::table('business')->where('id', $transaction->business_id)->value('currency_id');
-        $transactionType = 'map_'.$category.'_transaction_to_journal_entry';
-        $rawDate = ! empty($transaction->transaction_date) ? strtotime($transaction->transaction_date) : false;
-        $today = $rawDate ? date('Y-m-d', $rawDate) : date('Y-m-d');
-        $date = explode('-', $today);
-        if ($notes === null || $notes === '') {
-            $ref = $transaction->invoice_no ?: $transaction->ref_no;
-            $labels = [
-                'sale' => 'Sale',
-                'expense' => 'Expense',
-                'purchase' => 'Purchase',
-                'purchase_order' => 'Purchase order',
-            ];
-            $notes = trim(($labels[$category] ?? 'Transaction').' '.$ref);
-        }
-
-        $paymentDetail = new PaymentDetail();
-        $paymentDetail->created_by_id = Auth::id() ?: $transaction->created_by;
-        $paymentDetail->payment_type_id = 1;
-        $paymentDetail->transaction_type = $transactionType;
-        $paymentDetail->save();
-
-        $journalEntry = new JournalEntry();
-        $journalEntry->created_by_id = Auth::id() ?: $transaction->created_by;
-        $journalEntry->transaction_number = get_uniqid();
-        $journalEntry->payment_detail_id = $paymentDetail->id;
-        $journalEntry->location_id = $transaction->location_id;
-        $journalEntry->currency_id = $currencyId;
-        $journalEntry->chart_of_account_id = $accountId;
-        $journalEntry->transaction_type = $transactionType;
-        $journalEntry->date = $today;
-        $journalEntry->month = $date[1];
-        $journalEntry->year = $date[0];
-        if ($mapType === 'credit') {
-            $journalEntry->credit = $transaction->final_total;
-        } else {
-            $journalEntry->debit = $transaction->final_total;
-        }
-        $journalEntry->manual_entry = 0;
-        $journalEntry->notes = $notes;
-        $journalEntry->save();
-
-        $transaction->journal_entry_id = $journalEntry->id;
-        $transaction->save();
+        app(\Modules\Accounting\Services\Posting\AutoPostingService::class)->syncTransaction((int) $id, $accountId);
     }
 
-    private function defaultFor(int $businessId, string $category): ?array
+    public function defaultFor(int $businessId, string $category): ?array
     {
         $raw = DB::table('business')->where('id', $businessId)->value('accounting_settings');
         $settings = json_decode($raw ?? '', true);
@@ -285,65 +213,15 @@ class TransactionAccountMap
 
     public function mapRefund($sellReturn): void
     {
-        if (empty($sellReturn) || $sellReturn->type !== 'sell_return' || empty($sellReturn->business_id)) {
-            return;
+        if (! empty($sellReturn->id)) {
+            app(\Modules\Accounting\Services\Posting\PostingQueue::class)->transaction($sellReturn->id);
         }
-
-        $accountId = null;
-        $saleSide = 'credit';
-        $default = $this->defaultFor((int) $sellReturn->business_id, 'sale');
-        if (! empty($default['chart_of_account_id'])) {
-            $accountId = (int) $default['chart_of_account_id'];
-            $saleSide = ($default['map_type'] ?? 'credit') === 'debit' ? 'debit' : 'credit';
-        }
-
-        if (empty($accountId) && ! empty($sellReturn->return_parent_id)) {
-            $parent = DB::table('transactions')
-                ->where('id', $sellReturn->return_parent_id)
-                ->value('journal_entry_id');
-            if (! empty($parent)) {
-                $entry = DB::table('journal_entries')->where('id', $parent)->first();
-                if (! empty($entry->chart_of_account_id)) {
-                    $accountId = (int) $entry->chart_of_account_id;
-                    $saleSide = ((float) $entry->debit > 0 && (float) $entry->credit <= 0) ? 'debit' : 'credit';
-                }
-            }
-        }
-
-        if (empty($accountId)) {
-            return;
-        }
-
-        $refundSide = $saleSide === 'credit' ? 'debit' : 'credit';
-        $note = trim('Refund '.($sellReturn->invoice_no ?: ''));
-
-        if (! empty($sellReturn->journal_entry_id)) {
-            $entry = JournalEntry::find($sellReturn->journal_entry_id);
-            if (! empty($entry)) {
-                $entry->chart_of_account_id = $accountId;
-                $entry->debit = $refundSide === 'debit' ? $sellReturn->final_total : 0;
-                $entry->credit = $refundSide === 'credit' ? $sellReturn->final_total : 0;
-                $entry->notes = $note;
-                $entry->reversed = 0;
-                $entry->save();
-            }
-
-            return;
-        }
-
-        $this->mapOne($sellReturn, $accountId, $refundSide, $note, 'sale_refund');
     }
 
     public function unmapRefund($sellReturn): void
     {
-        if (empty($sellReturn->journal_entry_id)) {
-            return;
-        }
-
-        $entry = JournalEntry::find($sellReturn->journal_entry_id);
-        if (! empty($entry)) {
-            $entry->reversed = 1;
-            $entry->save();
+        if (! empty($sellReturn->id)) {
+            app(\Modules\Accounting\Services\Posting\PostingQueue::class)->transaction($sellReturn->id);
         }
     }
 
@@ -366,14 +244,13 @@ class TransactionAccountMap
             });
 
         if ($category === 'sale') {
-            $query->where('type', 'sell');
+            $query->whereIn('type', ['sell', 'sell_return']);
         } elseif ($category === 'expense') {
             $query->whereIn('type', ['expense', 'expense_refund']);
         } elseif ($category === 'purchase') {
-            $query->where('type', 'purchase');
-        } elseif ($category === 'purchase_order') {
-            $query->where('type', 'purchase_order');
+            $query->whereIn('type', ['purchase', 'purchase_return']);
         } else {
+            // Purchase orders (and unknown categories) are never posted.
             $query->whereRaw('1 = 0');
         }
 

@@ -25,7 +25,7 @@ class ChartOfAccount extends Model
         'account_subtype_id',
         'detail_type_id',
     ];
-    protected $appends = ['name_with_subtype', 'current_balance', 'last_opening_balance', 'last_reconcile_transaction_id'];
+    protected $appends = ['name_with_subtype'];
 
     /**
      * Get all of the journal_entries for the ChartOfAccount
@@ -98,9 +98,32 @@ class ChartOfAccount extends Model
         return $this->belongsTo(AccountDetailType::class, 'detail_type_id')->withDefault();
     }
 
+    /**
+     * Balance on the account's normal side (assets/expenses: debit - credit;
+     * others: credit - debit). Reversed lines are ignored.
+     * Prefer LedgerService::balancesFor() when showing many accounts.
+     */
     public function getCurrentBalanceAttribute()
     {
-        return $this->journal_entries_not_reversed->sum('credit') - $this->journal_entries_not_reversed->sum('debit');
+        if (array_key_exists('current_balance', $this->attributes)) {
+            return (float) $this->attributes['current_balance'];
+        }
+
+        $row = $this->journal_entries()
+            ->where('reversed', 0)
+            ->selectRaw('COALESCE(SUM(debit),0) as debit, COALESCE(SUM(credit),0) as credit')
+            ->first();
+
+        return \Modules\Accounting\Services\LedgerService::normalBalance(
+            (string) $this->account_type,
+            (float) ($row->debit ?? 0),
+            (float) ($row->credit ?? 0)
+        );
+    }
+
+    public function isDebitNormal(): bool
+    {
+        return \Modules\Accounting\Services\LedgerService::isDebitNormal((string) $this->account_type);
     }
 
     public function getNameWithSubtypeAttribute()

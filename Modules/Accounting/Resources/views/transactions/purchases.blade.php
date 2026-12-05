@@ -5,7 +5,7 @@
 
 @section('tab-content')
     <!-- Main content -->
-    @can('product.view')
+    @canany(['accounting.map_transactions', 'purchase.view'])
         <div class="row">
 
             @component('accounting::components.box')
@@ -80,7 +80,7 @@
             @endcomponent
 
         </div>
-    @endcan
+    @endcanany
 @endsection
 
 @section('tab-javascript')

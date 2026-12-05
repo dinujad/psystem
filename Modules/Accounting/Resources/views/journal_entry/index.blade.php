@@ -80,7 +80,7 @@
             </div>
         </div>
 
-        @can('product.view')
+        @canany(['accounting.journal_entries.index', 'accounting.journal_entries.create', 'accounting.manage_accounts'])
             <div class="row">
 
                 @component('accounting::components.box')
@@ -259,7 +259,7 @@
                 @endcomponent
 
             </div>
-        @endcan
+        @endcanany
     </section>
 
 @stop

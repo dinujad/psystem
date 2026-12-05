@@ -21,7 +21,7 @@ class SyncJournalPaymentAccounts extends Command
 
         $query = JournalEntry::query()
             ->with('chart_of_account')
-            ->where('transaction_type', 'manual_entry')
+            ->whereIn('transaction_type', \Modules\Accounting\Services\JournalPaymentAccountSync::SYNCABLE_TYPES)
             ->orderBy('id');
 
         if (! empty($businessId)) {

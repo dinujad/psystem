@@ -18,7 +18,7 @@
 
     <!-- Main content -->
     <section class="content no-print" id="vue-app">
-        @can('product.view')
+        @canany(['accounting.chart_of_accounts.index', 'accounting.manage_accounts'])
             <div class="row">
 
                 @component('accounting::components.box')
@@ -165,6 +165,7 @@
                                                         //group the results
                                                         $total_debit = 0;
                                                         $total_credit = 0;
+                                                        $debit_normal = $chart_of_account->isDebitNormal();
                                                     @endphp
                                                     @foreach ($chart_of_account->journal_entries as $key)
                                                         @php
@@ -181,7 +182,7 @@
                                                                 {{ number_format($key->credit, 2) }}
                                                             </td>
                                                             <td style="text-align:right">
-                                                                {{ number_format($total_credit - $total_debit, 2) }}
+                                                                {{ number_format($debit_normal ? $total_debit - $total_credit : $total_credit - $total_debit, 2) }}
                                                             </td>
                                                         </tr>
                                                     @endforeach
@@ -191,7 +192,7 @@
                                                         <td><b>{{ trans_choice('accounting::lang.total', 1) }}</b></td>
                                                         <td style="text-align:right"><b>{{ number_format($total_debit, 2) }}</b></td>
                                                         <td style="text-align:right"><b>{{ number_format($total_credit, 2) }}</b></td>
-                                                        <td style="text-align:right"><b>{{ number_format($total_credit - $total_debit, 2) }}</b></td>
+                                                        <td style="text-align:right"><b>{{ number_format($debit_normal ? $total_debit - $total_credit : $total_credit - $total_debit, 2) }}</b></td>
                                                     </tr>
                                                 </tfoot>
                                             </table>
@@ -205,7 +206,7 @@
                 @endcomponent
 
             </div>
-        @endcan
+        @endcanany
     </section>
 
 @stop

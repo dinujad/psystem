@@ -6,6 +6,11 @@
 @section('sub-tab-content')
     <!-- Main content -->
     <section class="content no-print">
+        <div class="alert alert-info">
+            <i class="fa fa-info-circle"></i>
+            Purchase orders are commitments, not accounting events, so they are not posted to the ledger.
+            The journal is created when the goods are received as a Purchase.
+        </div>
         @component('components.filters', ['title' => __('report.filters')])
             <div class="col-md-3">
                 <div class="form-group">

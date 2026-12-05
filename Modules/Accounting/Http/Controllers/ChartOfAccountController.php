@@ -14,7 +14,10 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Modules\Accounting\Entities\BusinessLocation;
 use Modules\Accounting\Entities\ChartOfAccount;
+use Modules\Accounting\Services\LedgerRepairService;
+use Modules\Accounting\Services\LedgerService;
 use Yajra\DataTables\Facades\DataTables;
 use Maatwebsite\Excel\Facades\Excel;
 use Modules\Accounting\Entities\AccountDetailType;
@@ -39,7 +42,16 @@ class ChartOfAccountController extends Controller
      */
     public function index(Request $request)
     {
+        $this->authorizeAny(['accounting.chart_of_accounts.index', 'accounting.manage_accounts']);
+
         $data = $this->get_account_chart_data($request);
+
+        // One query for every balance instead of one per account.
+        $balances = app(LedgerService::class)->balancesFor((int) session('business.id'), $data->pluck('id')->all());
+        foreach ($data as $account) {
+            $account->setAttribute('current_balance', $balances[$account->id] ?? 0.0);
+        }
+
         return view('accounting::chart_of_account.index', compact('data'));
     }
 
@@ -69,6 +81,8 @@ class ChartOfAccountController extends Controller
     /**Export the account data to file*/
     public function export(Request $request)
     {
+        $this->authorizeAny(['accounting.chart_of_accounts.index', 'accounting.manage_accounts']);
+
         $fileName = trans_choice('accounting::general.chart_of_accounts_sheet', 1) . " (" . date('d-m-Y') . ")";
 
         switch ($request->type) {
@@ -98,6 +112,8 @@ class ChartOfAccountController extends Controller
 
     public function get_chart_of_accounts()
     {
+        $this->authorizeAny(['accounting.chart_of_accounts.index', 'accounting.manage_accounts']);
+
         $query = ChartOfAccount::forBusiness(session('business.id'))->where('active', 1)->orderBy('gl_code');
         return DataTables::of($query)->editColumn('user', function ($data) {
             return $data->first_name . ' ' . $data->last_name;
@@ -108,7 +124,7 @@ class ChartOfAccountController extends Controller
                 $action .= '<li><a href="' . url('accounting/chart_of_account/' . $data->id . '/edit') . '" class="">' . trans_choice('accounting::lang.edit', 2) . '</a></li>';
             }
             if (Auth::user()->hasPermissionTo('accounting.chart_of_accounts.destroy')) {
-                $action .= '<li><a href="' . url('accounting/chart_of_account/' . $data->id . '/destroy') . '" class="confirm">' . trans_choice('accounting::lang.delete', 2) . '</a></li>';
+                $action .= '<li><form method="post" action="' . url('accounting/chart_of_account/' . $data->id . '/destroy') . '" onsubmit="return confirm(&quot;Delete this account?&quot;);" style="margin:0;"><input type="hidden" name="_token" value="' . csrf_token() . '"><button type="submit" class="btn btn-link" style="padding:3px 20px;">' . trans_choice('accounting::lang.delete', 2) . '</button></form></li>';
             }
             $action .= "</ul></li></div>";
             return $action;
@@ -155,6 +171,8 @@ class ChartOfAccountController extends Controller
      */
     public function create()
     {
+        $this->authorizeAny(['accounting.chart_of_accounts.create', 'accounting.manage_accounts']);
+
         $payment_types = PaymentType::getTypesCollection();
         $currencies = Currency::orderBy('currency')->get();
         $account_types = AccountType::getTypes();
@@ -176,47 +194,24 @@ class ChartOfAccountController extends Controller
      */
     public function store(Request $request)
     {
-        $request->validate([
-            'name' => ['required'],
-            'gl_code' => ['required', 'numeric', 'unique:chart_of_accounts,gl_code'],
-            'currency_id' => ['required'],
-            'opening_balance' => ['sometimes', 'required', 'numeric'],
-            'payment_type_id' => ['sometimes', 'required'],
-            'account_subtype_id' => ['required'],
-            'detail_type_id' => ['required'],
-            'payment_account_id' => ['nullable', 'integer', 'exists:accounts,id'],
-        ]);
+        $this->authorizeAny(['accounting.chart_of_accounts.create', 'accounting.manage_accounts']);
+        $businessId = (int) session('business.id');
+
+        $request->validate($this->rules($businessId));
 
         try {
-
-            DB::transaction(function () use ($request) {
+            DB::transaction(function () use ($request, $businessId) {
                 $chart_of_account = new ChartOfAccount();
-                $chart_of_account->name = $request->name;
-                $chart_of_account->parent_id = $request->parent_id;
-                $chart_of_account->gl_code = $request->gl_code;
-                $chart_of_account->account_type = $request->account_type;
-                $chart_of_account->allow_manual = $request->allow_manual;
-                $chart_of_account->active = $request->active;
-                $chart_of_account->notes = $request->notes;
-                $chart_of_account->business_id = session('business.id');
-                $chart_of_account->opening_balance = $request->opening_balance ?: 0;
-                $chart_of_account->currency_id = $request->currency_id;
-                $chart_of_account->payment_type_id = $request->payment_type_id ?: 1;
-                $chart_of_account->payment_account_id = $request->payment_account_id ?: null;
-                $chart_of_account->account_subtype_id = $request->account_subtype_id;
-                $chart_of_account->detail_type_id = $request->detail_type_id;
+                $this->fill($chart_of_account, $request, $businessId);
                 $chart_of_account->save();
 
-                if ($request->has('opening_balance')) {
-                    $this->store_opening_balance_transaction($request, $chart_of_account->id);
-                }
+                $this->syncOpeningBalance($chart_of_account, $request, $businessId);
 
                 activity()->on($chart_of_account)
                     ->withProperties(['id' => $chart_of_account->id])
                     ->log('Create Chart Of Account');
             });
         } catch (\Exception $e) {
-            throw $e;
             return (new FlashService())->onException($e)->redirectBackWithInput();
         }
 
@@ -224,39 +219,70 @@ class ChartOfAccountController extends Controller
         return redirect('accounting/chart_of_account');
     }
 
-    private function store_opening_balance_transaction(Request $request, $id)
+    /** Validation shared by store and update. GL codes are unique within the business. */
+    private function rules(int $businessId, ?int $ignoreId = null): array
     {
-        $transaction_number = get_uniqid();
+        $unique = Rule::unique('chart_of_accounts', 'gl_code')->where('business_id', $businessId);
+        if ($ignoreId) {
+            $unique->ignore($ignoreId);
+        }
 
-        $payment_detail = new PaymentDetail();
-        $payment_detail->created_by_id = Auth::id();
-        $payment_detail->payment_type_id = $request->payment_type_id;
-        $payment_detail->transaction_type = 'journal_opening_balance_entry';
-        $payment_detail->cheque_number = $request->cheque_number;
-        $payment_detail->receipt = $request->receipt;
-        $payment_detail->account_number = $request->account_number;
-        $payment_detail->bank_name = $request->bank_name;
-        $payment_detail->routing_code = $request->routing_code;
-        $payment_detail->save();
+        return [
+            'name' => ['required', 'string', 'max:191'],
+            'gl_code' => ['required', 'numeric', $unique],
+            'account_type' => ['required', Rule::in(['asset', 'expense', 'equity', 'liability', 'income'])],
+            'currency_id' => ['required'],
+            'opening_balance' => ['nullable', 'numeric'],
+            'account_subtype_id' => ['required'],
+            'detail_type_id' => ['required'],
+            'parent_id' => ['nullable', Rule::exists('chart_of_accounts', 'id')->where('business_id', $businessId)],
+            'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'id')->where('business_id', $businessId)],
+            'date' => ['nullable', 'date'],
+        ];
+    }
 
-        //credit account
-        $journal_entry = new JournalEntry();
-        $journal_entry->created_by_id = Auth::id();
-        $journal_entry->transaction_number = $transaction_number;
-        $journal_entry->payment_detail_id = $payment_detail->id;
-        $journal_entry->location_id = null;
-        $journal_entry->currency_id = $request->currency_id;
-        $journal_entry->chart_of_account_id = $id;
-        $journal_entry->transaction_type = 'opening_balance_entry';
-        $journal_entry->date = $request->date;
-        $date = explode('-', $request->date);
-        $journal_entry->year = $date[0];
-        $journal_entry->month = $date[1];
-        $journal_entry->credit = $request->opening_balance;
-        $journal_entry->reference = $request->reference;
-        $journal_entry->manual_entry = 0;
-        $journal_entry->notes = $request->notes;
-        $journal_entry->save();
+    private function fill(ChartOfAccount $chart_of_account, Request $request, int $businessId): void
+    {
+        $chart_of_account->name = $request->name;
+        $chart_of_account->parent_id = $request->parent_id ?: null;
+        $chart_of_account->gl_code = $request->gl_code;
+        $chart_of_account->account_type = $request->account_type;
+        $chart_of_account->allow_manual = $request->allow_manual ? 1 : 0;
+        $chart_of_account->active = $request->has('active') ? ($request->active ? 1 : 0) : 1;
+        $chart_of_account->notes = $request->notes;
+        $chart_of_account->business_id = $businessId;
+        $chart_of_account->opening_balance = $request->opening_balance ?: 0;
+        $chart_of_account->currency_id = $request->currency_id;
+        $chart_of_account->payment_type_id = $request->payment_type_id ?: 1;
+        $chart_of_account->payment_account_id = $request->payment_account_id ?: null;
+        $chart_of_account->account_subtype_id = $request->account_subtype_id;
+        $chart_of_account->detail_type_id = $request->detail_type_id;
+    }
+
+    /**
+     * Post the opening balance as a balanced journal (account on its normal side,
+     * Opening Balance Equity on the other). Re-posted when the amount or type changes.
+     */
+    private function syncOpeningBalance(ChartOfAccount $account, Request $request, int $businessId): void
+    {
+        $locationId = BusinessLocation::where('business_id', $businessId)->orderBy('id')->value('id');
+        if (empty($locationId)) {
+            return;
+        }
+
+        $existingDate = JournalEntry::where('chart_of_account_id', $account->id)
+            ->where('transaction_type', 'opening_balance_entry')
+            ->min('date');
+        $date = $existingDate ?: ($request->date ? date('Y-m-d', strtotime($request->date)) : date('Y-m-d'));
+
+        app(LedgerRepairService::class)->postOpeningBalance(
+            $account,
+            (float) ($account->opening_balance ?: 0),
+            (int) ($account->currency_id ?: session('business.currency_id')),
+            (int) $locationId,
+            $businessId,
+            $date
+        );
     }
 
     /**
@@ -266,7 +292,10 @@ class ChartOfAccountController extends Controller
      */
     public function show($id)
     {
-        $chart_of_account = ChartOfAccount::with('journal_entries')->forBusiness(session('business.id'))->findOrFail($id);
+        $this->authorizeAny(['accounting.chart_of_accounts.index', 'accounting.manage_accounts']);
+        $chart_of_account = ChartOfAccount::with(['journal_entries' => function ($q) {
+            $q->where('reversed', 0)->orderBy('date')->orderBy('id');
+        }])->forBusiness()->findOrFail($id);
         return view('accounting::chart_of_account.show', compact('chart_of_account'));
     }
 
@@ -277,7 +306,9 @@ class ChartOfAccountController extends Controller
      */
     public function edit($id)
     {
-        $chart_of_account = ChartOfAccount::forBusiness(session('business.id'))->where('active', 1)->findOrFail($id);
+        $this->authorizeAny(['accounting.chart_of_accounts.edit', 'accounting.manage_accounts']);
+        // Inactive accounts can be edited too (that is how they are re-activated).
+        $chart_of_account = ChartOfAccount::forBusiness()->findOrFail($id);
         $payment_types = PaymentType::getTypesCollection();
         $currencies = Currency::orderBy('currency')->get();
         $account_types = AccountType::getTypes();
@@ -300,37 +331,37 @@ class ChartOfAccountController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $request->validate([
-            'name' => ['required'],
-            'gl_code' => ['required', 'numeric', Rule::unique('chart_of_accounts', 'gl_code')->ignore($id)],
-            'currency_id' => ['required'],
-            'opening_balance' => ['sometimes', 'required', 'numeric'],
-            'payment_type_id' => ['sometimes', 'required'],
-            'account_subtype_id' => ['required'],
-            'detail_type_id' => ['required'],
-            'payment_account_id' => ['nullable', 'integer', 'exists:accounts,id'],
-        ]);
+        $this->authorizeAny(['accounting.chart_of_accounts.edit', 'accounting.manage_accounts']);
+        $businessId = (int) session('business.id');
 
-        $chart_of_account = ChartOfAccount::findOrFail($id);
-        $chart_of_account->name = $request->name;
-        $chart_of_account->parent_id = $request->parent_id;
-        $chart_of_account->gl_code = $request->gl_code;
-        $chart_of_account->account_type = $request->account_type;
-        $chart_of_account->allow_manual = $request->allow_manual;
-        $chart_of_account->active = $request->active;
-        $chart_of_account->notes = $request->notes;
-        $chart_of_account->business_id = session('business.id');
-        $chart_of_account->opening_balance = $request->opening_balance ?: 0;
-        $chart_of_account->currency_id = $request->currency_id;
-        $chart_of_account->payment_type_id = $request->payment_type_id ?: 1;
-        $chart_of_account->payment_account_id = $request->payment_account_id ?: null;
-        $chart_of_account->account_subtype_id = $request->account_subtype_id;
-        $chart_of_account->detail_type_id = $request->detail_type_id;
-        $chart_of_account->save();
-        activity()->on($chart_of_account)
-            ->withProperties(['id' => $chart_of_account->id])
-            ->log('Update Chart Of Account');
-        (new FlashService())->onSave();
+        $chart_of_account = ChartOfAccount::forBusiness()->findOrFail($id);
+        $request->validate($this->rules($businessId, (int) $chart_of_account->id));
+
+        if ((int) $request->parent_id === (int) $chart_of_account->id) {
+            return back()->withInput()->withErrors(['parent_id' => 'An account cannot be its own parent.']);
+        }
+
+        try {
+            DB::transaction(function () use ($request, $chart_of_account, $businessId) {
+                $oldOpening = round((float) $chart_of_account->opening_balance, 4);
+                $oldType = $chart_of_account->account_type;
+
+                $this->fill($chart_of_account, $request, $businessId);
+                $chart_of_account->save();
+
+                if ($oldOpening !== round((float) $chart_of_account->opening_balance, 4) || $oldType !== $chart_of_account->account_type) {
+                    $this->syncOpeningBalance($chart_of_account, $request, $businessId);
+                }
+
+                activity()->on($chart_of_account)
+                    ->withProperties(['id' => $chart_of_account->id])
+                    ->log('Update Chart Of Account');
+            });
+        } catch (\Exception $e) {
+            return (new FlashService())->onException($e)->redirectBackWithInput();
+        }
+
+        (new FlashService())->onUpdate();
         return redirect('accounting/chart_of_account');
     }
 
@@ -341,12 +372,44 @@ class ChartOfAccountController extends Controller
      */
     public function destroy($id)
     {
-        $chart_of_account = ChartOfAccount::forBusiness(session('business.id'))->findOrFail($id);
-        $chart_of_account->delete();
+        $this->authorizeAny(['accounting.chart_of_accounts.destroy', 'accounting.manage_accounts']);
+        $chart_of_account = ChartOfAccount::forBusiness()->findOrFail($id);
+
+        // Only the opening balance journal may exist; anything else means the account is in use.
+        $inUse = JournalEntry::where('chart_of_account_id', $chart_of_account->id)
+            ->where('transaction_type', '!=', 'opening_balance_entry')
+            ->exists();
+        $hasChildren = ChartOfAccount::where('parent_id', $chart_of_account->id)->exists();
+        $isLoan = \Illuminate\Support\Facades\Schema::hasTable('accounting_loans')
+            && DB::table('accounting_loans')->where('liability_account_id', $chart_of_account->id)->exists();
+
+        if ($inUse || $hasChildren || $isLoan) {
+            (new FlashService())->onWarning('"'.$chart_of_account->name.'" has journal entries, sub-accounts or a loan, so it cannot be deleted. Edit it and untick Active instead.');
+
+            return redirect()->back();
+        }
+
+        DB::transaction(function () use ($chart_of_account) {
+            app(LedgerRepairService::class)->postOpeningBalance(
+                $chart_of_account, 0, (int) session('business.currency_id'), 0, (int) session('business.id')
+            );
+            $chart_of_account->delete();
+        });
+
         activity()->on($chart_of_account)
             ->withProperties(['id' => $chart_of_account->id])
             ->log('Delete Chart Of Account');
         (new FlashService())->onDelete();
         return redirect()->back();
+    }
+
+    private function authorizeAny(array $permissions): void
+    {
+        foreach ($permissions as $permission) {
+            if (auth()->user()->can($permission)) {
+                return;
+            }
+        }
+        abort(403, 'Unauthorized action.');
     }
 }

@@ -20,37 +20,53 @@
             <div class="collapse navbar-collapse" id="bs-example-navbar-collapse-1">
                 <ul class="nav navbar-nav">
 
-                    <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'chart_of_account') class="active" @endif>
+                    @canany(['accounting.chart_of_accounts.index', 'accounting.manage_accounts'])
+                        <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'chart_of_account') class="active" @endif>
                         <a href="{{ url('accounting/chart_of_account') }}">
                             @lang('accounting::lang.view_charts_of_accounts')
                         </a>
                     </li>
+                    @endcanany
 
 
 
-                    <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'journal_entry') class="active" @endif>
+                    @canany(['accounting.journal_entries.index', 'accounting.journal_entries.create', 'accounting.manage_accounts'])
+                        <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'journal_entry') class="active" @endif>
                         <a href="{{ url('accounting/journal_entry') }}">
                             @lang('accounting::lang.journal_of_entries')
                         </a>
                     </li>
+                    @endcanany
 
 
 
-                    <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'transfers') class="active" @endif>
+                    @canany(['accounting.view_transfer', 'accounting.add_transfer', 'account.access'])
+                        <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'transfers') class="active" @endif>
                         <a href="{{ url('accounting/transfers') }}">
                             {{ trans_choice('accounting::lang.transfer', 2) }}
                         </a>
                     </li>
+                    @endcanany
 
 
-                    <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'transactions')) class="active" @endif>
+                    @can('accounting.loans.view')
+                        <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'loans') class="active" @endif>
+                            <a href="{{ url('accounting/loans') }}">Loans</a>
+                        </li>
+                    @endcan
+
+                    @canany(['accounting.map_transactions', 'sell.view', 'purchase.view'])
+                        <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'transactions') class="active" @endif>
                         <a href="{{ url('accounting/transactions/sales?type=payment') }}">@lang('accounting::lang.transactions')</a>
                     </li>
+                    @endcanany
 
 
-                    <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'reconcile') class="active" @endif>
+                    @canany(['accounting.journal_entries.create', 'accounting.manage_accounts'])
+                        <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'reconcile') class="active" @endif>
                         <a href="{{ url('accounting/reconcile') }}">@lang('accounting::lang.reconcile')</a>
                     </li>
+                    @endcanany
 
                     <li @if (request()->segment(1) == 'onepay') class="active" @endif>
                         <a href="{{ url('onepay') }}">OnePay Payouts</a>
@@ -67,11 +83,11 @@
                     </li>
 
 
-                    @if (auth()->user()->can('brand.view'))
+                    @canany(['accounting.reports.balance_sheet', 'accounting.reports.trial_balance', 'accounting.reports.income_statement', 'accounting.reports.ledger', 'accounting.reports.cash_flow', 'accounting.manage_accounts'])
                         <li @if (request()->segment(1) == 'report') class="active" @endif>
                             <a href="{{ url('report/accounting') }}">@lang('accounting::lang.reports')</a>
                         </li>
-                    @endif
+                    @endcanany
 
 
                     <li @if (request()->segment(1) == 'accounting' && request()->segment(2) == 'settings') class="active" @endif>
