@@ -67,6 +67,9 @@
                         <a href="#ot_tab" data-toggle="tab" aria-expanded="true"><i class="fas fa-business-time" aria-hidden="true"></i> OT</a>
                     </li>
                     <li>
+                        <a href="#deduction_tab" data-toggle="tab" aria-expanded="true"><i class="fas fa-user-clock" aria-hidden="true"></i> Half day / Late</a>
+                    </li>
+                    <li>
                         <a href="#attendance_by_shift_tab" data-toggle="tab" aria-expanded="true"><i class="fas fa-user-check" aria-hidden="true"></i> @lang('essentials::lang.attendance_by_shift')</a>
                     </li>
                     <li>
@@ -171,6 +174,26 @@
                         </div>
                         <div id="ot_board_wrap">
                             <p class="text-muted">Loading OT…</p>
+                        </div>
+                    </div>
+                    @endcan
+                    @can('essentials.crud_all_attendance')
+                    <div class="tab-pane" id="deduction_tab">
+                        <div class="row">
+                            <div class="col-md-3">
+                                <div class="form-group">
+                                    {!! Form::label('ded_date_range', __('report.date_range') . ':') !!}
+                                    {!! Form::text('ded_date_range', null, ['placeholder' => __('lang_v1.select_a_date_range'), 'class' => 'form-control', 'readonly', 'id' => 'ded_date_range']); !!}
+                                </div>
+                            </div>
+                            <div class="col-md-3" style="padding-top:25px;">
+                                <button type="button" class="btn btn-primary" id="ded_reload_btn">
+                                    <i class="fas fa-sync"></i> Load deductions
+                                </button>
+                            </div>
+                        </div>
+                        <div id="deduction_board_wrap">
+                            <p class="text-muted">Loading…</p>
                         </div>
                     </div>
                     @endcan
@@ -423,6 +446,11 @@
                     format: moment_time_format,
                     ignoreReadonly: true,
                 });
+                $('#shift_modal #half_day_time, #edit_shift_modal #half_day_time').datetimepicker({
+                    format: moment_time_format,
+                    stepping: 15,
+                    useCurrent: false,
+                });
                 $('#shift_modal .select2, #edit_shift_modal .select2').select2();
 
                 if ($('select#shift_type').val() == 'fixed_shift') {
@@ -464,6 +492,9 @@
             $('#shift_modal, #edit_shift_modal').on('hidden.bs.modal', function(e) {
                 $('#shift_modal #start_time').data("DateTimePicker").destroy();
                 $('#shift_modal #end_time').data("DateTimePicker").destroy();
+                if ($('#shift_modal #half_day_time').data("DateTimePicker")) {
+                    $('#shift_modal #half_day_time').data("DateTimePicker").destroy();
+                }
                 $('#add_shift_form')[0].reset();
                 $('#add_shift_form').find('button[type="submit"]').attr('disabled', false);
 
@@ -785,6 +816,56 @@
     $(document).on('click', '.ot-day-toggle', function () {
         var target = $(this).data('target');
         $(target).toggle();
+    });
+
+    var deduction_board_loaded = false;
+    function loadDeductionBoard() {
+        var start = null;
+        var end = null;
+        if ($('#ded_date_range').data('daterangepicker')) {
+            start = $('#ded_date_range').data('daterangepicker').startDate.format('YYYY-MM-DD');
+            end = $('#ded_date_range').data('daterangepicker').endDate.format('YYYY-MM-DD');
+        }
+        $('#deduction_board_wrap').html('<p class="text-muted">Loading…</p>');
+        $.ajax({
+            url: "{{ action([\Modules\Essentials\Http\Controllers\AttendanceController::class, 'deductionBoard']) }}",
+            data: { start_date: start, end_date: end },
+            dataType: 'html',
+            success: function(html) {
+                $('#deduction_board_wrap').html(html);
+                deduction_board_loaded = true;
+            },
+            error: function() {
+                $('#deduction_board_wrap').html('<p class="text-danger">Could not load deductions.</p>');
+            }
+        });
+    }
+
+    if ($('#ded_date_range').length) {
+        var dedStart = moment().startOf('month');
+        var dedEnd = moment();
+        $('#ded_date_range').daterangepicker(
+            $.extend({}, dateRangeSettings, {
+                startDate: dedStart,
+                endDate: dedEnd
+            }),
+            function (start, end) {
+                $('#ded_date_range').val(start.format(moment_date_format) + ' ~ ' + end.format(moment_date_format));
+            }
+        );
+        $('#ded_date_range').val(dedStart.format(moment_date_format) + ' ~ ' + dedEnd.format(moment_date_format));
+    }
+
+    $('a[href="#deduction_tab"]').on('shown.bs.tab', function () {
+        if (!deduction_board_loaded) {
+            loadDeductionBoard();
+        }
+    });
+    $(document).on('click', '#ded_reload_btn', function () {
+        loadDeductionBoard();
+    });
+    $(document).on('click', '.ded-day-toggle', function () {
+        $($(this).data('target')).toggle();
     });
     @endcan
 

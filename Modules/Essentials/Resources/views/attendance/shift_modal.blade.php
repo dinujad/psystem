@@ -31,7 +31,58 @@
 	      	<div class="form-group time_div">
 	        	{!! Form::label('ot_rate_per_hour', 'OT rate per hour:') !!}
 	        	{!! Form::number('ot_rate_per_hour', !empty($shift->ot_rate_per_hour) ? $shift->ot_rate_per_hour : 0, ['class' => 'form-control', 'placeholder' => '0.00', 'step' => '0.01', 'min' => '0']); !!}
-	        	<p class="help-block">Pay for each hour worked after this shift ends.</p>
+	        	<p class="help-block">Pay for each hour worked before this shift starts or after it ends.</p>
+	      	</div>
+	      	<div class="row time_div">
+	      		<div class="col-sm-6">
+	      			<div class="form-group">
+	        			{!! Form::label('sunday_ot_rate_per_hour', 'Sunday OT rate per hour:') !!}
+	        			{!! Form::number('sunday_ot_rate_per_hour', isset($shift->sunday_ot_rate_per_hour) ? $shift->sunday_ot_rate_per_hour : null, ['class' => 'form-control', 'placeholder' => 'Same as OT rate', 'step' => '0.01', 'min' => '0']); !!}
+	      			</div>
+	      		</div>
+	      		<div class="col-sm-6">
+	      			<div class="form-group">
+	        			{!! Form::label('holiday_ot_rate_per_hour', 'Holiday OT rate per hour:') !!}
+	        			{!! Form::number('holiday_ot_rate_per_hour', isset($shift->holiday_ot_rate_per_hour) ? $shift->holiday_ot_rate_per_hour : null, ['class' => 'form-control', 'placeholder' => 'Same as OT rate', 'step' => '0.01', 'min' => '0']); !!}
+	      			</div>
+	      		</div>
+	      		<div class="col-sm-12">
+	      			<p class="help-block" style="margin-top:-8px;">On Sundays and on holidays added in HRM → Holidays, every hour worked counts as OT. Leave blank to pay the normal OT rate.</p>
+	      		</div>
+	      	</div>
+	      	<div class="time_div" style="border:1px solid #eee;border-radius:4px;padding:10px 12px;margin-bottom:15px;">
+	      		<strong>Half day &amp; short time deductions</strong>
+	      		<div class="row" style="margin-top:8px;">
+	      			<div class="col-sm-6">
+	      				<div class="form-group">
+	      					{!! Form::label('half_day_time', 'Half-day mark (time):') !!}
+	      					<div class="input-group date">
+	      						{!! Form::text('half_day_time', !empty($shift->half_day_time) ? @format_time($shift->half_day_time) : null, ['class' => 'form-control', 'placeholder' => 'e.g. 12:30 PM — blank = off', 'autocomplete' => 'off']); !!}
+	      						<span class="input-group-addon"><i class="fas fa-clock"></i></span>
+	      					</div>
+	      				</div>
+	      			</div>
+	      			<div class="col-sm-6">
+	      				<div class="form-group">
+	      					{!! Form::label('late_grace_minutes', 'Grace minutes:') !!}
+	      					{!! Form::number('late_grace_minutes', isset($shift->late_grace_minutes) ? $shift->late_grace_minutes : 0, ['class' => 'form-control', 'min' => 0, 'max' => 240, 'step' => 1]); !!}
+	      				</div>
+	      			</div>
+	      			<div class="col-sm-12">
+	      				<div class="checkbox" style="margin-top:0;">
+	      					<label>
+	      						{!! Form::checkbox('short_time_deduction', 1, !empty($shift->short_time_deduction)); !!}
+	      						Also deduct late arrival / early leave minutes (at the hourly rate)
+	      					</label>
+	      				</div>
+	      				<p class="help-block" style="margin-bottom:0;">
+	      					<b>Half day:</b> leaving before the half-day mark, or arriving at/after it, deducts 50% of the daily rate.<br>
+	      					<b>Short time:</b> minutes missed (late + early leave) × hourly rate. Up to the grace minutes is not counted.<br>
+	      					Daily rate = monthly salary ÷ days per month (HRM → Settings → Payroll). Hourly rate = daily rate ÷ shift hours.
+	      					No deduction on holidays, Sundays off, or approved leave days.
+	      				</p>
+	      			</div>
+	      		</div>
 	      	</div>
 	      	<div class="form-group">
 	        	{!! Form::label('working_days', 'Working days:') !!}

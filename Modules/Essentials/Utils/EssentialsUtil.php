@@ -72,21 +72,18 @@ class EssentialsUtil extends Util
     }
 
     /**
-     * OT split: early (before shift start, e.g. before 09:00) vs after shift end (other OT by rule).
+     * OT for a period, split by day type:
      *
-     * @return array{
-     *   early_minutes: int,
-     *   after_minutes: int,
-     *   early_hours: string,
-     *   after_hours: string,
-     *   hours: string,
-     *   early_amount: float,
-     *   after_amount: float,
-     *   amount: float,
-     *   early_days: int,
-     *   after_days: int,
-     *   days: array
-     * }
+     *  - normal  : working days — time before shift start (early) and after shift end (after),
+     *              at the shift's OT rate.
+     *  - sunday  : every minute worked on a Sunday is OT, at the shift's Sunday OT rate
+     *              (falls back to the normal OT rate). A shift that explicitly lists Sunday as
+     *              a working day makes that Sunday a normal day.
+     *  - holiday : every minute worked on a holiday from HRM → Holidays is OT, at the shift's
+     *              holiday OT rate (falls back to the normal OT rate). Holiday wins over Sunday.
+     *
+     * Only employees on a fixed shift with an OT rate are OT-eligible (unchanged rule).
+     * The old early_* / after_* keys are kept for existing callers.
      */
     public function getOvertimeBreakdownForPeriod($user_id, $business_id, $start_date, $end_date, $include_open = false)
     {
@@ -114,90 +111,504 @@ class EssentialsUtil extends Util
                 's.start_time',
                 's.end_time',
                 's.ot_rate_per_hour',
+                's.sunday_ot_rate_per_hour',
+                's.holiday_ot_rate_per_hour',
                 's.holidays',
                 's.working_days'
             )
             ->get();
 
-        $early_minutes = 0;
-        $after_minutes = 0;
-        $early_amount = 0.0;
-        $after_amount = 0.0;
-        $early_days = [];
-        $after_days = [];
+        $holidayLookup = $this->holidayLookupForUser($business_id, $user_id, $start_date, $end_date);
+
+        $minutes = ['early' => 0, 'after' => 0, 'sunday' => 0, 'holiday' => 0];
+        $amounts = ['early' => 0.0, 'after' => 0.0, 'sunday' => 0.0, 'holiday' => 0.0];
+        $dayKeys = ['early' => [], 'after' => [], 'sunday' => [], 'holiday' => []];
         $days = [];
 
         foreach ($attendances as $row) {
             $clock_in = \Carbon::parse($row->clock_in_time);
-            $shift = $this->shiftForDate($assignments, $clock_in) ?: $row->shift;
+            $clock_out = ! empty($row->clock_out_time) ? \Carbon::parse($row->clock_out_time) : \Carbon::now();
+            $day_key = $clock_in->toDateString();
+            $dayShift = $this->shiftForDate($assignments, $clock_in);
+
+            $holidayName = $holidayLookup[$day_key] ?? null;
+            if ($holidayName !== null) {
+                $dayType = 'holiday';
+            } elseif ($clock_in->isSunday() && empty($dayShift)) {
+                $dayType = 'sunday';
+            } else {
+                $dayType = 'normal';
+            }
+
+            if ($dayType === 'normal') {
+                $shift = $dayShift ?: $row->shift;
+            } else {
+                // Off day: no shift applies today, so price it with the employee's current shift.
+                $shift = $dayShift ?: ($this->activeShiftOnDate($assignments, $day_key) ?: $row->shift);
+            }
+
             if (empty($shift) || $shift->type !== 'fixed_shift' || empty($shift->end_time) || empty($shift->start_time)) {
                 continue;
             }
 
-            $rate = (float) $shift->ot_rate_per_hour;
-            if ($rate <= 0) {
+            $baseRate = (float) $shift->ot_rate_per_hour;
+            if ($baseRate <= 0) {
                 continue;
             }
 
-            $clock_out = ! empty($row->clock_out_time) ? \Carbon::parse($row->clock_out_time) : \Carbon::now();
-            $shift_start = $this->shiftStartDateTime($clock_in, $shift->start_time);
-            $shift_end = $this->shiftEndDateTime($clock_in, $shift->start_time, $shift->end_time);
-            $day_key = $clock_in->toDateString();
             $day_early = 0;
             $day_after = 0;
+            $day_full = 0;
+            $shift_start_label = '';
 
-            if ($clock_in->lt($shift_start)) {
-                $early_until = $clock_out->lt($shift_start) ? $clock_out : $shift_start;
-                if ($early_until->gt($clock_in)) {
-                    $day_early = $clock_in->diffInMinutes($early_until);
+            if ($dayType === 'normal') {
+                $shift_start = $this->shiftStartDateTime($clock_in, $shift->start_time);
+                $shift_end = $this->shiftEndDateTime($clock_in, $shift->start_time, $shift->end_time);
+                $shift_start_label = $shift_start->format('h:i A');
+
+                if ($clock_in->lt($shift_start)) {
+                    $early_until = $clock_out->lt($shift_start) ? $clock_out : $shift_start;
+                    if ($early_until->gt($clock_in)) {
+                        $day_early = $clock_in->diffInMinutes($early_until);
+                    }
                 }
-            }
+                if ($clock_out->gt($shift_end)) {
+                    $day_after = $shift_end->diffInMinutes($clock_out);
+                }
 
-            if ($clock_out->gt($shift_end)) {
-                $day_after = $shift_end->diffInMinutes($clock_out);
-            }
+                if ($day_early <= 0 && $day_after <= 0) {
+                    continue;
+                }
 
-            if ($day_early <= 0 && $day_after <= 0) {
-                continue;
-            }
+                $minutes['early'] += $day_early;
+                $minutes['after'] += $day_after;
+                $amounts['early'] += ($day_early / 60) * $baseRate;
+                $amounts['after'] += ($day_after / 60) * $baseRate;
+                if ($day_early > 0) {
+                    $dayKeys['early'][$day_key] = true;
+                }
+                if ($day_after > 0) {
+                    $dayKeys['after'][$day_key] = true;
+                }
+            } else {
+                $day_full = $clock_out->gt($clock_in) ? $clock_in->diffInMinutes($clock_out) : 0;
+                if ($day_full <= 0) {
+                    continue;
+                }
 
-            $early_minutes += $day_early;
-            $after_minutes += $day_after;
-            $early_amount += ($day_early / 60) * $rate;
-            $after_amount += ($day_after / 60) * $rate;
-            if ($day_early > 0) {
-                $early_days[$day_key] = true;
-            }
-            if ($day_after > 0) {
-                $after_days[$day_key] = true;
+                $special = $dayType === 'sunday' ? $shift->sunday_ot_rate_per_hour : $shift->holiday_ot_rate_per_hour;
+                $rate = ($special !== null && $special !== '') ? (float) $special : $baseRate;
+
+                $minutes[$dayType] += $day_full;
+                $amounts[$dayType] += ($day_full / 60) * $rate;
+                $dayKeys[$dayType][$day_key] = true;
             }
 
             $days[] = [
                 'date' => $day_key,
+                'type' => $dayType,
+                'type_label' => $dayType === 'holiday' ? 'Holiday: '.$holidayName : ($dayType === 'sunday' ? 'Sunday' : 'Normal day'),
                 'clock_in' => $clock_in->format('h:i A'),
                 'clock_out' => $clock_out->format('h:i A'),
-                'shift_start' => $shift_start->format('h:i A'),
+                'shift_start' => $shift_start_label,
                 'early_hours' => number_format($day_early / 60, 2),
                 'after_hours' => number_format($day_after / 60, 2),
-                'total_hours' => number_format(($day_early + $day_after) / 60, 2),
+                'full_day_hours' => number_format($day_full / 60, 2),
+                'total_hours' => number_format(($day_early + $day_after + $day_full) / 60, 2),
             ];
         }
 
-        $total_minutes = $early_minutes + $after_minutes;
+        $normal_minutes = $minutes['early'] + $minutes['after'];
+        $normal_amount = $amounts['early'] + $amounts['after'];
+        $total_minutes = array_sum($minutes);
+        $total_amount = array_sum($amounts);
+        $normal_days = array_merge($dayKeys['early'], $dayKeys['after']);
 
         return [
-            'early_minutes' => $early_minutes,
-            'after_minutes' => $after_minutes,
-            'early_hours' => number_format($early_minutes / 60, 2),
-            'after_hours' => number_format($after_minutes / 60, 2),
+            'early_minutes' => $minutes['early'],
+            'after_minutes' => $minutes['after'],
+            'early_hours' => number_format($minutes['early'] / 60, 2),
+            'after_hours' => number_format($minutes['after'] / 60, 2),
+            'early_amount' => round($amounts['early'], 2),
+            'after_amount' => round($amounts['after'], 2),
+            'early_days' => count($dayKeys['early']),
+            'after_days' => count($dayKeys['after']),
+
+            'normal_minutes' => $normal_minutes,
+            'normal_hours' => number_format($normal_minutes / 60, 2),
+            'normal_amount' => round($normal_amount, 2),
+            'normal_days' => count($normal_days),
+
+            'sunday_minutes' => $minutes['sunday'],
+            'sunday_hours' => number_format($minutes['sunday'] / 60, 2),
+            'sunday_amount' => round($amounts['sunday'], 2),
+            'sunday_days' => count($dayKeys['sunday']),
+
+            'holiday_minutes' => $minutes['holiday'],
+            'holiday_hours' => number_format($minutes['holiday'] / 60, 2),
+            'holiday_amount' => round($amounts['holiday'], 2),
+            'holiday_days' => count($dayKeys['holiday']),
+
             'hours' => number_format($total_minutes / 60, 2),
-            'early_amount' => round($early_amount, 2),
-            'after_amount' => round($after_amount, 2),
-            'amount' => round($early_amount + $after_amount, 2),
-            'early_days' => count($early_days),
-            'after_days' => count($after_days),
+            'amount' => round($total_amount, 2),
             'days' => $days,
         ];
+    }
+
+    /**
+     * Half-day and short-time (late arrival / early leave) deductions for one employee.
+     *
+     * Rules (per shift, HRM → Shifts):
+     *  - Daily rate: monthly salary / "days per month" (Settings → Payroll, default 30),
+     *    weekly salary / 6, or the daily salary. Hourly rate = daily rate / shift length.
+     *  - Half day: the employee leaves before the shift's half-day mark (worked the morning),
+     *    or arrives at/after it (worked the afternoon). 50% of the daily rate is deducted.
+     *  - Short time (if enabled on the shift): minutes missed inside the part of the shift
+     *    the employee should have worked — late arrival + early leave — at the hourly rate.
+     *    Lateness / early leave within the grace minutes is not counted.
+     *  - Nothing is deducted on holidays, Sundays without a Sunday shift, the shift's weekly
+     *    off days, or days on approved leave. A day's deduction never exceeds the daily rate.
+     *  - Several clock-ins on one day are treated as first clock-in → last clock-out.
+     */
+    public function getAttendanceDeductionsForPeriod($user_id, $business_id, $start_date, $end_date)
+    {
+        $result = [
+            'daily_rate' => 0.0,
+            'half_days' => 0,
+            'half_day_amount' => 0.0,
+            'short_minutes' => 0,
+            'short_hours' => '0.00',
+            'short_days' => 0,
+            'short_amount' => 0.0,
+            'amount' => 0.0,
+            'days' => [],
+        ];
+
+        $user = User::where('business_id', $business_id)->find($user_id);
+        if (empty($user)) {
+            return $result;
+        }
+
+        $dailyRate = $this->dailyRateForUser($user, $business_id);
+        $result['daily_rate'] = round($dailyRate, 2);
+
+        $sessions = EssentialsAttendance::with('shift')
+            ->where('business_id', $business_id)
+            ->where('user_id', $user_id)
+            ->whereNotNull('clock_out_time')
+            ->whereDate('clock_in_time', '>=', $start_date)
+            ->whereDate('clock_in_time', '<=', $end_date)
+            ->orderBy('clock_in_time')
+            ->get()
+            ->groupBy(function ($row) {
+                return \Carbon::parse($row->clock_in_time)->toDateString();
+            });
+
+        if ($sessions->isEmpty()) {
+            return $result;
+        }
+
+        $assignments = EssentialsUserShift::join('essentials_shifts as s', 's.id', '=', 'essentials_user_shifts.essentials_shift_id')
+            ->where('essentials_user_shifts.user_id', $user_id)
+            ->where('s.business_id', $business_id)
+            ->select(
+                'essentials_user_shifts.start_date',
+                'essentials_user_shifts.end_date',
+                's.name',
+                's.type',
+                's.start_time',
+                's.end_time',
+                's.half_day_time',
+                's.short_time_deduction',
+                's.late_grace_minutes',
+                's.holidays',
+                's.working_days'
+            )
+            ->get();
+
+        $holidayLookup = $this->holidayLookupForUser($business_id, $user_id, $start_date, $end_date);
+        $leaveLookup = $this->approvedLeaveDates($business_id, $user_id, $start_date, $end_date);
+
+        $shortDays = 0;
+        foreach ($sessions as $date => $rows) {
+            if (isset($holidayLookup[$date]) || isset($leaveLookup[$date])) {
+                continue;
+            }
+
+            $clock_in = \Carbon::parse($rows->first()->clock_in_time);
+            $clock_out = \Carbon::parse($rows->max('clock_out_time'));
+            $weekday = strtolower($clock_in->format('l'));
+
+            $dayShift = $this->shiftForDate($assignments, $clock_in);
+            if ($clock_in->isSunday() && empty($dayShift)) {
+                continue; // Sunday off: work on Sunday is OT, never a deduction.
+            }
+            $shift = $dayShift ?: ($rows->first()->shift ?: $this->activeShiftOnDate($assignments, $date));
+            if (empty($shift) || $shift->type !== 'fixed_shift' || empty($shift->start_time) || empty($shift->end_time)) {
+                continue;
+            }
+            if (! $this->shiftAppliesOnDay($shift, $weekday)) {
+                continue; // The shift's weekly off day.
+            }
+
+            $hasHalfDay = ! empty($shift->half_day_time);
+            $shortEnabled = ! empty($shift->short_time_deduction);
+            if (! $hasHalfDay && ! $shortEnabled) {
+                continue;
+            }
+
+            $shiftStart = $this->shiftStartDateTime($clock_in, $shift->start_time);
+            $shiftEnd = $this->shiftEndDateTime($clock_in, $shift->start_time, $shift->end_time);
+            $shiftMinutes = $shiftStart->diffInMinutes($shiftEnd, false);
+            if ($shiftMinutes <= 0) {
+                continue;
+            }
+
+            $type = 'full';
+            $windowStart = $shiftStart;
+            $windowEnd = $shiftEnd;
+            $halfMark = null;
+            if ($hasHalfDay) {
+                $halfMark = \Carbon::parse($shiftStart->toDateString().' '.\Carbon::parse($shift->half_day_time)->format('H:i:s'));
+                if ($halfMark->lte($shiftStart)) {
+                    $halfMark->addDay(); // Overnight shift: the mark is after midnight.
+                }
+                if ($halfMark->gte($shiftEnd)) {
+                    $halfMark = null; // Mark outside the shift: ignore it.
+                }
+            }
+            if ($halfMark) {
+                if ($clock_out->lt($halfMark)) {
+                    $type = 'half_morning';
+                    $windowEnd = $halfMark;
+                } elseif ($clock_in->gte($halfMark)) {
+                    $type = 'half_afternoon';
+                    $windowStart = $halfMark;
+                }
+            }
+
+            $windowMinutes = $windowStart->diffInMinutes($windowEnd);
+            $grace = (int) ($shift->late_grace_minutes ?? 0);
+            $late = $clock_in->gt($windowStart) ? min($windowMinutes, $windowStart->diffInMinutes($clock_in)) : 0;
+            $early = $clock_out->lt($windowEnd) ? min($windowMinutes, $clock_out->diffInMinutes($windowEnd)) : 0;
+            if ($late <= $grace) {
+                $late = 0;
+            }
+            if ($early <= $grace) {
+                $early = 0;
+            }
+            $missed = min($windowMinutes, $late + $early);
+
+            $isHalf = $type !== 'full';
+            $halfAmount = $isHalf ? $dailyRate * 0.5 : 0.0;
+            $shortAmount = $shortEnabled ? ($missed / $shiftMinutes) * $dailyRate : 0.0;
+            if ($halfAmount + $shortAmount > $dailyRate) {
+                $shortAmount = max(0, $dailyRate - $halfAmount);
+            }
+
+            if (! $isHalf && ($missed <= 0 || ! $shortEnabled)) {
+                continue;
+            }
+
+            if ($isHalf) {
+                $result['half_days']++;
+                $result['half_day_amount'] += $halfAmount;
+            }
+            if ($shortEnabled && $missed > 0) {
+                $result['short_minutes'] += $missed;
+                $result['short_amount'] += $shortAmount;
+                $shortDays++;
+            }
+
+            $result['days'][] = [
+                'date' => $date,
+                'shift' => $shift->name ?? '',
+                'shift_time' => $shiftStart->format('h:i A').' – '.$shiftEnd->format('h:i A'),
+                'half_day_mark' => $halfMark ? $halfMark->format('h:i A') : '',
+                'clock_in' => $clock_in->format('h:i A'),
+                'clock_out' => $clock_out->format('h:i A'),
+                'type' => $type,
+                'type_label' => $type === 'half_morning' ? 'Half day (left early)'
+                    : ($type === 'half_afternoon' ? 'Half day (came late)' : 'Full day'),
+                'late_minutes' => $late,
+                'early_minutes' => $early,
+                'short_minutes' => $shortEnabled ? $missed : 0,
+                'half_amount' => round($halfAmount, 2),
+                'short_amount' => round($shortAmount, 2),
+                'amount' => round($halfAmount + $shortAmount, 2),
+            ];
+        }
+
+        $result['half_day_amount'] = round($result['half_day_amount'], 2);
+        $result['short_amount'] = round($result['short_amount'], 2);
+        $result['short_hours'] = number_format($result['short_minutes'] / 60, 2);
+        $result['short_days'] = $shortDays;
+        $result['amount'] = round($result['half_day_amount'] + $result['short_amount'], 2);
+
+        return $result;
+    }
+
+    /** Half-day / short-time deductions for every employee (HRM → Attendance → Deductions tab). */
+    public function getAllEmployeesDeductionBoard($business_id, $start_date, $end_date)
+    {
+        $users = User::where('business_id', $business_id)
+            ->where('user_type', 'user')
+            ->where('is_cmmsn_agnt', 0)
+            ->orderBy('first_name')
+            ->orderBy('last_name')
+            ->get(['id', 'first_name', 'last_name', 'surname']);
+
+        $rows = [];
+        $totals = ['half_days' => 0, 'half_day_amount' => 0.0, 'short_minutes' => 0, 'short_amount' => 0.0, 'amount' => 0.0];
+
+        foreach ($users as $user) {
+            $d = $this->getAttendanceDeductionsForPeriod($user->id, $business_id, $start_date, $end_date);
+            if (empty($d['days'])) {
+                continue;
+            }
+
+            $name = trim(implode(' ', array_filter([$user->surname, $user->first_name, $user->last_name])));
+            $rows[] = $d + [
+                'user_id' => $user->id,
+                'name' => $name !== '' ? $name : 'User #'.$user->id,
+                'daily_rate_label' => $this->num_f($d['daily_rate'], true),
+                'half_day_amount_label' => $this->num_f($d['half_day_amount'], true),
+                'short_amount_label' => $this->num_f($d['short_amount'], true),
+                'amount_label' => $this->num_f($d['amount'], true),
+            ];
+            foreach ($totals as $key => $value) {
+                $totals[$key] += $d[$key];
+            }
+        }
+
+        return [
+            'rows' => $rows,
+            'totals' => [
+                'half_days' => $totals['half_days'],
+                'half_day_amount_label' => $this->num_f($totals['half_day_amount'], true),
+                'short_hours' => number_format($totals['short_minutes'] / 60, 2),
+                'short_amount_label' => $this->num_f($totals['short_amount'], true),
+                'amount_label' => $this->num_f($totals['amount'], true),
+            ],
+            'days_per_month' => $this->deductionDaysPerMonth($business_id),
+            'start_date' => $start_date,
+            'end_date' => $end_date,
+        ];
+    }
+
+    /** Daily pay used for half-day and short-time deductions. */
+    public function dailyRateForUser($user, $business_id)
+    {
+        $salary = (float) $user->essentials_salary;
+        if ($salary <= 0) {
+            return 0.0;
+        }
+
+        switch ($user->essentials_pay_period) {
+            case 'day':
+                return $salary;
+            case 'week':
+                return $salary / 6;
+            default:
+                return $salary / $this->deductionDaysPerMonth($business_id);
+        }
+    }
+
+    /** Settings → Payroll → "Days per month for daily rate" (default 30). */
+    public function deductionDaysPerMonth($business_id)
+    {
+        $json = DB::table('business')->where('id', $business_id)->value('essentials_settings');
+        $settings = ! empty($json) ? json_decode($json, true) : [];
+        $days = (int) ($settings['deduction_days_per_month'] ?? 0);
+
+        return $days >= 1 && $days <= 31 ? $days : 30;
+    }
+
+    /** date => true for days covered by the employee's approved leave. */
+    private function approvedLeaveDates($business_id, $user_id, $start_date, $end_date)
+    {
+        $leaves = EssentialsLeave::where('business_id', $business_id)
+            ->where('user_id', $user_id)
+            ->where('status', 'approved')
+            ->whereDate('start_date', '<=', $end_date)
+            ->whereDate('end_date', '>=', $start_date)
+            ->get(['start_date', 'end_date']);
+
+        $rangeStart = \Carbon::parse($start_date)->startOfDay();
+        $rangeEnd = \Carbon::parse($end_date)->startOfDay();
+        $lookup = [];
+        foreach ($leaves as $leave) {
+            $from = \Carbon::parse($leave->start_date)->startOfDay()->max($rangeStart);
+            $to = \Carbon::parse($leave->end_date)->startOfDay()->min($rangeEnd);
+            for ($d = $from->copy(); $d->lte($to); $d->addDay()) {
+                $lookup[$d->toDateString()] = true;
+            }
+        }
+
+        return $lookup;
+    }
+
+    /**
+     * date => holiday name, for holidays (HRM → Holidays) that apply to this employee:
+     * business-wide holidays, or holidays for the employee's work location.
+     */
+    private function holidayLookupForUser($business_id, $user_id, $start_date, $end_date)
+    {
+        $locationId = User::where('id', $user_id)->value('location_id');
+
+        $holidays = EssentialsHoliday::where('business_id', $business_id)
+            ->whereDate('start_date', '<=', $end_date)
+            ->whereDate('end_date', '>=', $start_date)
+            ->where(function ($q) use ($locationId) {
+                $q->whereNull('location_id');
+                if (! empty($locationId)) {
+                    $q->orWhere('location_id', $locationId);
+                }
+            })
+            ->get();
+
+        $rangeStart = \Carbon::parse($start_date)->startOfDay();
+        $rangeEnd = \Carbon::parse($end_date)->startOfDay();
+        $lookup = [];
+        foreach ($holidays as $holiday) {
+            $from = \Carbon::parse($holiday->start_date)->startOfDay()->max($rangeStart);
+            $to = \Carbon::parse($holiday->end_date)->startOfDay()->min($rangeEnd);
+            for ($d = $from->copy(); $d->lte($to); $d->addDay()) {
+                $lookup[$d->toDateString()] = $holiday->name ?: 'Holiday';
+            }
+        }
+
+        return $lookup;
+    }
+
+    /**
+     * The employee's shift assignment active on a date, ignoring which weekdays it covers.
+     * Prefers the everyday shift, then the broadest day-specific one.
+     */
+    private function activeShiftOnDate($assignments, $date)
+    {
+        $active = [];
+        foreach ($assignments as $shift) {
+            $start = substr((string) $shift->start_date, 0, 10);
+            $end = substr((string) $shift->end_date, 0, 10);
+            if ($start === '' || $start > $date) {
+                continue;
+            }
+            if ($end !== '' && $end < $date) {
+                continue;
+            }
+            $active[] = $shift;
+        }
+
+        if (empty($active)) {
+            return null;
+        }
+
+        usort($active, function ($a, $b) {
+            return $this->workingDaySpecificity($b) <=> $this->workingDaySpecificity($a);
+        });
+
+        return $active[0];
     }
 
     /**
@@ -213,10 +624,9 @@ class EssentialsUtil extends Util
             ->get(['id', 'first_name', 'last_name', 'surname']);
 
         $rows = [];
-        $sum_early = 0.0;
-        $sum_after = 0.0;
-        $sum_total = 0.0;
-        $sum_amount = 0.0;
+        $sumKeys = ['early_hours', 'after_hours', 'normal_hours', 'sunday_hours', 'holiday_hours', 'hours',
+            'normal_amount', 'sunday_amount', 'holiday_amount', 'amount'];
+        $sums = array_fill_keys($sumKeys, 0.0);
 
         foreach ($users as $user) {
             $ot = $this->getOvertimeBreakdownForPeriod($user->id, $business_id, $start_date, $end_date, $include_open);
@@ -230,27 +640,41 @@ class EssentialsUtil extends Util
                 'name' => $name !== '' ? $name : 'User #'.$user->id,
                 'early_hours' => $ot['early_hours'],
                 'after_hours' => $ot['after_hours'],
-                'total_hours' => $ot['hours'],
                 'early_days' => $ot['early_days'],
                 'after_days' => $ot['after_days'],
+                'normal_hours' => $ot['normal_hours'],
+                'normal_days' => $ot['normal_days'],
+                'normal_amount_label' => $this->num_f($ot['normal_amount'], true),
+                'sunday_hours' => $ot['sunday_hours'],
+                'sunday_days' => $ot['sunday_days'],
+                'sunday_amount_label' => $this->num_f($ot['sunday_amount'], true),
+                'holiday_hours' => $ot['holiday_hours'],
+                'holiday_days' => $ot['holiday_days'],
+                'holiday_amount_label' => $this->num_f($ot['holiday_amount'], true),
+                'total_hours' => $ot['hours'],
                 'amount' => $ot['amount'],
                 'amount_label' => $this->num_f($ot['amount'], true),
                 'days' => $ot['days'],
             ];
-            $sum_early += (float) $ot['early_hours'];
-            $sum_after += (float) $ot['after_hours'];
-            $sum_total += (float) $ot['hours'];
-            $sum_amount += (float) $ot['amount'];
+            foreach ($sumKeys as $key) {
+                $sums[$key] += (float) $ot[$key];
+            }
         }
 
         return [
             'rows' => $rows,
             'totals' => [
-                'early_hours' => number_format($sum_early, 2),
-                'after_hours' => number_format($sum_after, 2),
-                'total_hours' => number_format($sum_total, 2),
-                'amount' => round($sum_amount, 2),
-                'amount_label' => $this->num_f($sum_amount, true),
+                'early_hours' => number_format($sums['early_hours'], 2),
+                'after_hours' => number_format($sums['after_hours'], 2),
+                'normal_hours' => number_format($sums['normal_hours'], 2),
+                'sunday_hours' => number_format($sums['sunday_hours'], 2),
+                'holiday_hours' => number_format($sums['holiday_hours'], 2),
+                'total_hours' => number_format($sums['hours'], 2),
+                'normal_amount_label' => $this->num_f($sums['normal_amount'], true),
+                'sunday_amount_label' => $this->num_f($sums['sunday_amount'], true),
+                'holiday_amount_label' => $this->num_f($sums['holiday_amount'], true),
+                'amount' => round($sums['amount'], 2),
+                'amount_label' => $this->num_f($sums['amount'], true),
             ],
             'start_date' => $start_date,
             'end_date' => $end_date,

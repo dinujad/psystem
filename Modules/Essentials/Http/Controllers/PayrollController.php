@@ -228,11 +228,43 @@ class PayrollController extends Controller
 
                 $overtime = $this->essentialsUtil->getOvertimeForPeriod($employee->id, $business_id, $start_date, $end_date->format('Y-m-d'));
                 $payrolls[$employee->id]['ot_hours'] = $overtime['hours'];
-                if ($overtime['amount'] > 0) {
-                    $payrolls[$employee->id]['allowances']['allowance_names'][] = 'OT';
-                    $payrolls[$employee->id]['allowances']['allowance_amounts'][] = $overtime['amount'];
-                    $payrolls[$employee->id]['allowances']['allowance_types'][] = 'fixed';
-                    $payrolls[$employee->id]['allowances']['allowance_percents'][] = 0;
+                $payrolls[$employee->id]['ot_breakdown'] = [
+                    'normal' => $overtime['normal_hours'],
+                    'sunday' => $overtime['sunday_hours'],
+                    'holiday' => $overtime['holiday_hours'],
+                ];
+                // One allowance line per OT type so the payslip shows each separately.
+                foreach ([
+                    'normal' => 'Normal day OT',
+                    'sunday' => 'Sunday OT',
+                    'holiday' => 'Holiday OT',
+                ] as $otType => $otLabel) {
+                    if ($overtime[$otType.'_amount'] > 0) {
+                        $payrolls[$employee->id]['allowances']['allowance_names'][] = $otLabel.' ('.$overtime[$otType.'_hours'].' h)';
+                        $payrolls[$employee->id]['allowances']['allowance_amounts'][] = $overtime[$otType.'_amount'];
+                        $payrolls[$employee->id]['allowances']['allowance_types'][] = 'fixed';
+                        $payrolls[$employee->id]['allowances']['allowance_percents'][] = 0;
+                    }
+                }
+
+                // Half-day and late / early-leave deductions (rules on the shift).
+                $attendanceDeductions = $this->essentialsUtil->getAttendanceDeductionsForPeriod($employee->id, $business_id, $start_date, $end_date->format('Y-m-d'));
+                $payrolls[$employee->id]['attendance_deductions'] = [
+                    'half_days' => $attendanceDeductions['half_days'],
+                    'short_hours' => $attendanceDeductions['short_hours'],
+                    'daily_rate' => $attendanceDeductions['daily_rate'],
+                ];
+                if ($attendanceDeductions['half_day_amount'] > 0) {
+                    $payrolls[$employee->id]['deductions']['deduction_names'][] = 'Half day ('.$attendanceDeductions['half_days'].' day'.($attendanceDeductions['half_days'] == 1 ? '' : 's').')';
+                    $payrolls[$employee->id]['deductions']['deduction_amounts'][] = $attendanceDeductions['half_day_amount'];
+                    $payrolls[$employee->id]['deductions']['deduction_types'][] = 'fixed';
+                    $payrolls[$employee->id]['deductions']['deduction_percents'][] = 0;
+                }
+                if ($attendanceDeductions['short_amount'] > 0) {
+                    $payrolls[$employee->id]['deductions']['deduction_names'][] = 'Late / early leave ('.$attendanceDeductions['short_hours'].' h)';
+                    $payrolls[$employee->id]['deductions']['deduction_amounts'][] = $attendanceDeductions['short_amount'];
+                    $payrolls[$employee->id]['deductions']['deduction_types'][] = 'fixed';
+                    $payrolls[$employee->id]['deductions']['deduction_percents'][] = 0;
                 }
 
                 //get total earned commission for employee

@@ -791,6 +791,34 @@ class AttendanceController extends Controller
         return view('essentials::attendance.ot_board', compact('board', 'start', 'end'));
     }
 
+    /**
+     * Half-day / late / early-leave deductions for everyone (HRM → Attendance → Deductions tab).
+     */
+    public function deductionBoard(Request $request)
+    {
+        $business_id = $request->session()->get('user.business_id');
+        if (! (auth()->user()->can('superadmin') || $this->moduleUtil->hasThePermissionInSubscription($business_id, 'essentials_module'))) {
+            abort(403, 'Unauthorized action.');
+        }
+        if (! $this->canManageAllAttendance()) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $start = $request->input('start_date');
+        $end = $request->input('end_date');
+        if (empty($start) || empty($end)) {
+            $start = \Carbon::now()->startOfMonth()->toDateString();
+            $end = \Carbon::today()->toDateString();
+        } else {
+            $start = \Carbon::parse($start)->toDateString();
+            $end = \Carbon::parse($end)->toDateString();
+        }
+
+        $board = $this->essentialsUtil->getAllEmployeesDeductionBoard($business_id, $start, $end);
+
+        return view('essentials::attendance.deduction_board', compact('board', 'start', 'end'));
+    }
+
     public function todayArrive(Request $request)
     {
         $business_id = $request->session()->get('user.business_id');

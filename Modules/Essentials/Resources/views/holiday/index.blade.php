@@ -30,6 +30,11 @@
     </div>
     <div class="row">
         <div class="col-md-12">
+            <div class="alert alert-info" style="padding:8px 12px;">
+                <i class="fa fa-info-circle"></i>
+                Anyone who works on a holiday listed here gets <b>every hour worked as Holiday OT</b> (Sundays are counted as Sunday OT automatically).
+                Leave the location empty for a holiday that applies to all locations.
+            </div>
             @component('components.widget', ['class' => 'box-solid', 'title' => __( 'essentials::lang.all_holidays' )])
                 @if($is_admin)
                 @slot('tool')

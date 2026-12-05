@@ -125,6 +125,20 @@
                                         <br>
                                         <b>OT:</b>
                                         {{ __('essentials::lang.work_duration_hour', ['duration' => $payroll['ot_hours']]) }}
+                                        @if(!empty($payroll['ot_breakdown']))
+                                            <br><small class="text-muted">
+                                                Normal {{ $payroll['ot_breakdown']['normal'] }} h ·
+                                                Sunday {{ $payroll['ot_breakdown']['sunday'] }} h ·
+                                                Holiday {{ $payroll['ot_breakdown']['holiday'] }} h
+                                            </small>
+                                        @endif
+                                    @endif
+                                    @if(!empty($payroll['attendance_deductions']) && ($payroll['attendance_deductions']['half_days'] > 0 || (float) $payroll['attendance_deductions']['short_hours'] > 0))
+                                        <br>
+                                        <b>Half day / short time:</b>
+                                        {{ $payroll['attendance_deductions']['half_days'] }} half day(s) ·
+                                        {{ $payroll['attendance_deductions']['short_hours'] }} h late / early leave
+                                        <br><small class="text-muted">Daily rate @format_currency($payroll['attendance_deductions']['daily_rate'])</small>
                                     @endif
                                     <br><br>
                                     <b>

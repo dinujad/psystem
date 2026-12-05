@@ -142,10 +142,18 @@ class ShiftController extends Controller
                 $input['start_time'] = $this->moduleUtil->uf_time($request->input('start_time'));
                 $input['end_time'] = $this->moduleUtil->uf_time($request->input('end_time'));
                 $input['ot_rate_per_hour'] = max(0, (float) $request->input('ot_rate_per_hour', 0));
+                $input['sunday_ot_rate_per_hour'] = $this->optionalRate($request->input('sunday_ot_rate_per_hour'));
+                $input['holiday_ot_rate_per_hour'] = $this->optionalRate($request->input('holiday_ot_rate_per_hour'));
+                $input = array_merge($input, $this->halfDayRules($request));
             } else {
                 $input['start_time'] = null;
                 $input['end_time'] = null;
                 $input['ot_rate_per_hour'] = 0;
+                $input['sunday_ot_rate_per_hour'] = null;
+                $input['holiday_ot_rate_per_hour'] = null;
+                $input['half_day_time'] = null;
+                $input['short_time_deduction'] = 0;
+                $input['late_grace_minutes'] = 0;
             }
 
             $input['is_allowed_auto_clockout'] = ! empty($request->input('is_allowed_auto_clockout')) ? 1 : 0;
@@ -231,10 +239,18 @@ class ShiftController extends Controller
                 $input['start_time'] = $this->moduleUtil->uf_time($request->input('start_time'));
                 $input['end_time'] = $this->moduleUtil->uf_time($request->input('end_time'));
                 $input['ot_rate_per_hour'] = max(0, (float) $request->input('ot_rate_per_hour', 0));
+                $input['sunday_ot_rate_per_hour'] = $this->optionalRate($request->input('sunday_ot_rate_per_hour'));
+                $input['holiday_ot_rate_per_hour'] = $this->optionalRate($request->input('holiday_ot_rate_per_hour'));
+                $input = array_merge($input, $this->halfDayRules($request));
             } else {
                 $input['start_time'] = null;
                 $input['end_time'] = null;
                 $input['ot_rate_per_hour'] = 0;
+                $input['sunday_ot_rate_per_hour'] = null;
+                $input['holiday_ot_rate_per_hour'] = null;
+                $input['half_day_time'] = null;
+                $input['short_time_deduction'] = 0;
+                $input['late_grace_minutes'] = 0;
             }
 
             $input['is_allowed_auto_clockout'] = ! empty($request->input('is_allowed_auto_clockout')) ? 1 : 0;
@@ -358,5 +374,39 @@ class ShiftController extends Controller
         }
 
         return $output;
+    }
+
+    /**
+     * Blank = use the normal OT rate (stored as NULL).
+     */
+    /**
+     * Half-day mark, short-time deduction switch and grace minutes (fixed shifts only).
+     */
+    private function halfDayRules(Request $request)
+    {
+        $halfDay = trim((string) $request->input('half_day_time'));
+        $halfDayTime = null;
+        if ($halfDay !== '') {
+            try {
+                $halfDayTime = $this->moduleUtil->uf_time($halfDay);
+            } catch (\Throwable $e) {
+                $halfDayTime = \Carbon::parse($halfDay)->format('H:i');
+            }
+        }
+
+        return [
+            'half_day_time' => $halfDayTime,
+            'short_time_deduction' => ! empty($request->input('short_time_deduction')) ? 1 : 0,
+            'late_grace_minutes' => min(240, max(0, (int) $request->input('late_grace_minutes', 0))),
+        ];
+    }
+
+    private function optionalRate($value)
+    {
+        if ($value === null || trim((string) $value) === '') {
+            return null;
+        }
+
+        return max(0, (float) $value);
     }
 }

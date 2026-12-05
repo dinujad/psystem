@@ -1,13 +1,16 @@
+@php
+    $dayBadge = ['normal' => 'label-default', 'sunday' => 'label-warning', 'holiday' => 'label-danger'];
+@endphp
 <div class="table-responsive">
     <table class="table table-bordered table-striped" id="ot_board_table" style="width:100%;">
         <thead>
             <tr>
                 <th>Name</th>
-                <th>OT before shift start<br><small class="text-muted">(e.g. before 9:00)</small></th>
-                <th>Other OT<br><small class="text-muted">(after shift end / OT rule)</small></th>
+                <th>Normal day OT<br><small class="text-muted">(before shift start + after shift end)</small></th>
+                <th>Sunday OT<br><small class="text-muted">(all hours worked)</small></th>
+                <th>Holiday OT<br><small class="text-muted">(all hours worked)</small></th>
                 <th>Total OT</th>
                 <th>OT amount</th>
-                <th>Days</th>
             </tr>
         </thead>
         <tbody>
@@ -20,16 +23,23 @@
                         </button>
                     </td>
                     <td>
-                        {{ $row['early_hours'] }} h
-                        <span class="text-muted">({{ $row['early_days'] }} day{{ $row['early_days'] == 1 ? '' : 's' }})</span>
+                        {{ $row['normal_hours'] }} h
+                        <span class="text-muted">({{ $row['normal_days'] }} day{{ $row['normal_days'] == 1 ? '' : 's' }})</span>
+                        <div class="small text-muted">Early {{ $row['early_hours'] }} h · After {{ $row['after_hours'] }} h</div>
+                        <div class="small">{{ $row['normal_amount_label'] }}</div>
                     </td>
                     <td>
-                        {{ $row['after_hours'] }} h
-                        <span class="text-muted">({{ $row['after_days'] }} day{{ $row['after_days'] == 1 ? '' : 's' }})</span>
+                        {{ $row['sunday_hours'] }} h
+                        <span class="text-muted">({{ $row['sunday_days'] }} day{{ $row['sunday_days'] == 1 ? '' : 's' }})</span>
+                        <div class="small">{{ $row['sunday_amount_label'] }}</div>
+                    </td>
+                    <td>
+                        {{ $row['holiday_hours'] }} h
+                        <span class="text-muted">({{ $row['holiday_days'] }} day{{ $row['holiday_days'] == 1 ? '' : 's' }})</span>
+                        <div class="small">{{ $row['holiday_amount_label'] }}</div>
                     </td>
                     <td><strong>{{ $row['total_hours'] }} h</strong></td>
-                    <td>{{ $row['amount_label'] }}</td>
-                    <td>{{ count($row['days']) }}</td>
+                    <td><strong>{{ $row['amount_label'] }}</strong></td>
                 </tr>
                 <tr id="ot_days_{{ $row['user_id'] }}" class="ot-day-detail" style="display:none;background:#fafafa;">
                     <td colspan="6" style="padding:12px;">
@@ -37,23 +47,27 @@
                             <thead>
                                 <tr>
                                     <th>Date</th>
+                                    <th>Day type</th>
                                     <th>In</th>
                                     <th>Out</th>
                                     <th>Shift start</th>
-                                    <th>Before 9 / early OT</th>
-                                    <th>Other OT</th>
+                                    <th>Early OT</th>
+                                    <th>After-shift OT</th>
+                                    <th>Sunday / holiday OT</th>
                                     <th>Day total</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 @foreach($row['days'] as $day)
                                     <tr>
-                                        <td>{{ \Carbon\Carbon::parse($day['date'])->format('d M Y') }}</td>
+                                        <td>{{ \Carbon\Carbon::parse($day['date'])->format('D, d M Y') }}</td>
+                                        <td><span class="label {{ $dayBadge[$day['type']] ?? 'label-default' }}">{{ $day['type_label'] }}</span></td>
                                         <td>{{ $day['clock_in'] }}</td>
                                         <td>{{ $day['clock_out'] }}</td>
-                                        <td>{{ $day['shift_start'] }}</td>
+                                        <td>{{ $day['shift_start'] ?: '—' }}</td>
                                         <td>{{ $day['early_hours'] }} h</td>
                                         <td>{{ $day['after_hours'] }} h</td>
+                                        <td>{{ $day['full_day_hours'] }} h</td>
                                         <td><strong>{{ $day['total_hours'] }} h</strong></td>
                                     </tr>
                                 @endforeach
@@ -71,11 +85,11 @@
             <tfoot>
                 <tr style="background:#f3f4f6;font-weight:700;">
                     <td>Total (all staff)</td>
-                    <td>{{ $board['totals']['early_hours'] }} h</td>
-                    <td>{{ $board['totals']['after_hours'] }} h</td>
+                    <td>{{ $board['totals']['normal_hours'] }} h<div class="small">{{ $board['totals']['normal_amount_label'] }}</div></td>
+                    <td>{{ $board['totals']['sunday_hours'] }} h<div class="small">{{ $board['totals']['sunday_amount_label'] }}</div></td>
+                    <td>{{ $board['totals']['holiday_hours'] }} h<div class="small">{{ $board['totals']['holiday_amount_label'] }}</div></td>
                     <td>{{ $board['totals']['total_hours'] }} h</td>
                     <td>{{ $board['totals']['amount_label'] }}</td>
-                    <td></td>
                 </tr>
             </tfoot>
         @endif
@@ -83,5 +97,6 @@
 </div>
 <p class="text-muted" style="margin-top:8px;font-size:12px;">
     Period: {{ \Carbon\Carbon::parse($start)->format('d M Y') }} — {{ \Carbon\Carbon::parse($end)->format('d M Y') }}.
-    Early OT = time worked before shift start (weekday/Saturday usually 09:00). Other OT = time after shift end at that shift’s OT rate.
+    Normal day OT = time before shift start and after shift end. On Sundays and on holidays added in HRM → Holidays,
+    every hour worked is OT (at the shift's Sunday / Holiday OT rate, or the normal OT rate if those are blank).
 </p>
