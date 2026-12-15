@@ -9,6 +9,7 @@
 </section>
 <!-- Main content -->
 <section class="content">
+    @include('essentials::holiday._month')
     <div class="row">
         <div class="col-md-12">
         @component('components.filters', ['title' => __('report.filters'), 'class' => 'box-solid'])
@@ -32,7 +33,7 @@
         <div class="col-md-12">
             <div class="alert alert-info" style="padding:8px 12px;">
                 <i class="fa fa-info-circle"></i>
-                Anyone who works on a holiday listed here gets <b>every hour worked as Holiday OT</b> (Sundays are counted as Sunday OT automatically).
+                Anyone who works on a holiday is paid <b>for every hour worked, at the Holiday rate</b>; Sunday work is paid at the Sunday rate (HRM → Salary settings).
                 Leave the location empty for a holiday that applies to all locations.
             </div>
             @component('components.widget', ['class' => 'box-solid', 'title' => __( 'essentials::lang.all_holidays' )])
@@ -72,6 +73,31 @@
 @section('javascript')
     <script type="text/javascript">
         $(document).ready(function() {
+            // Month calendar: one name box per chosen day; only these are sent.
+            function holidayRow(button, name, focus) {
+                var date = button.data('date');
+                var input = $('<input type="text" class="form-control input-sm" maxlength="190" placeholder="Holiday name">')
+                    .attr('name', 'days[' + date + ']').attr('aria-label', 'Holiday name ' + button.data('label')).val(name);
+                input.on('input', function () { button.find('.hm-text').text(input.val() || 'Holiday'); });
+                var row = $('<div class="hm-row"></div>').attr('data-date', date)
+                    .append($('<span></span>').text(button.data('label'))).append(input);
+                var after = $('#hm_names .hm-row').filter(function () { return $(this).attr('data-date') < date; }).last();
+                if (after.length) { after.after(row); } else { $('#hm_names').prepend(row); }
+                button.addClass('hm-holiday').find('.hm-text').text(name || 'Holiday');
+                if (focus) { input.focus(); }
+            }
+            $('button.hm-day').each(function () {
+                if ($(this).attr('data-name')) { holidayRow($(this), $(this).attr('data-name'), false); }
+            }).on('click', function () {
+                var row = $('#hm_names .hm-row[data-date="' + $(this).data('date') + '"]');
+                if (row.length) {
+                    row.remove();
+                    $(this).removeClass('hm-holiday').find('.hm-text').text(String($(this).data('sunday')) === '1' ? 'Holiday' : '');
+                } else {
+                    holidayRow($(this), '', true);
+                }
+            });
+
             holidays_table = $('#holidays_table').DataTable({
                 processing: true,
                 serverSide: true,

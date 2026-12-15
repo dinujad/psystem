@@ -307,6 +307,18 @@
 					</tr>
 		      	</table>
 	      	</div>
+	      	@if(!empty($working))
+	      		<div class="no-print">
+	      			<button type="button" class="btn btn-default btn-sm" onclick="$('#pay_work_show').toggle();">
+	      				<i class="fa fa-question-circle"></i> How this salary was worked out
+	      			</button>
+	      			<div id="pay_work_show" style="display:none;margin-top:10px;">
+	      				<div style="margin-bottom:8px;">@include('essentials::payroll._working_summary', ['working' => $working, 'uid' => null])</div>
+	      				@include('essentials::payroll._working', ['working' => $working, 'uid' => 'show'])
+	      				@include('essentials::payroll._working_script')
+	      			</div>
+	      		</div>
+	      	@endif
 	    </div>
 	    <div class="modal-footer no-print">
 	      	<button type="button" class="btn btn-primary" aria-label="Print" onclick="$(this).closest('div.modal-content').find('.modal-body').printThis();">

@@ -21,13 +21,18 @@
                     @if(auth()->user()->can('essentials.crud_all_leave') || auth()->user()->can('essentials.crud_own_leave'))
                         <li @if(request()->segment(2) == 'leave') class="active" @endif><a href="{{action([\Modules\Essentials\Http\Controllers\EssentialsLeaveController::class, 'index'])}}">@lang('essentials::lang.leave')</a></li>
                     @endif
-                    @if(auth()->user()->can('essentials.crud_all_attendance') || auth()->user()->can('essentials.view_own_attendance'))
+                    {{-- Everyone: without attendance access this page shows only their own. --}}
                     <li @if(request()->segment(2) == 'attendance' && request()->segment(3) != 'report' && request()->segment(2) != 'attendance-report') class="active" @endif><a href="{{action([\Modules\Essentials\Http\Controllers\AttendanceController::class, 'index'])}}">@lang('essentials::lang.attendance')</a></li>
-                    @endif
                     @if(auth()->user()->can('essentials.crud_all_attendance'))
                     <li @if(request()->segment(2) == 'attendance-report') class="active" @endif><a href="{{ route('hrm.attendance.report') }}">Attendance Report</a></li>
                     @endif
+                    @if(auth()->user()->can('essentials.crud_all_attendance') || auth()->user()->can('superadmin'))
+                    <li @if(request()->segment(2) == 'attendance-sheet') class="active" @endif><a href="{{action([\Modules\Essentials\Http\Controllers\AttendanceSheetController::class, 'index'])}}">Attendance sheet</a></li>
+                    @endif
                     <li @if(request()->segment(2) == 'payroll') class="active" @endif><a href="{{action([\Modules\Essentials\Http\Controllers\PayrollController::class, 'index'])}}">@lang('essentials::lang.payroll')</a></li>
+                    @if(\Modules\Essentials\Http\Controllers\SalarySettingsController::allowed())
+                    <li @if(request()->segment(2) == 'salary-settings') class="active" @endif><a href="{{action([\Modules\Essentials\Http\Controllers\SalarySettingsController::class, 'index'])}}">Salary settings</a></li>
+                    @endif
 
                     <li @if(request()->segment(2) == 'holiday') class="active" @endif><a href="{{action([\Modules\Essentials\Http\Controllers\EssentialsHolidayController::class, 'index'])}}">@lang('essentials::lang.holiday')</a></li>
                     @can('essentials.crud_department')
@@ -50,4 +55,5 @@
             </div><!-- /.navbar-collapse -->
         </div><!-- /.container-fluid -->
     </nav>
+    @include('essentials::holiday._reminder')
 </section>

@@ -37,7 +37,7 @@ $(document).ready( function () {
 function calculateTotal() {
     var total_duration = __read_number($('#essentials_duration'));
     var amount_per_unit_duration = __read_number($('#essentials_amount_per_unit_duration'));
-    var total = total_duration * amount_per_unit_duration;
+    var total = Math.round(total_duration * amount_per_unit_duration * 100) / 100;
     __write_number($('#total'), total, false, 2);
 
     var total_allowance = 0;
@@ -69,7 +69,7 @@ function calculateTotal() {
     });
     $('#total_deductions').text(__currency_trans_from_en(total_deduction, true));
 
-    var gross_amount = total + total_allowance - total_deduction;
+    var gross_amount = Math.round((total + total_allowance - total_deduction) * 100) / 100;
     $('#gross_amount').val(gross_amount);
     $('#gross_amount_text').text(__currency_trans_from_en(gross_amount, true));
 }

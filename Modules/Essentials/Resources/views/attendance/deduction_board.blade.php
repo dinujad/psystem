@@ -7,7 +7,7 @@
             <tr>
                 <th>Name</th>
                 <th>Daily rate</th>
-                <th>Half days<br><small class="text-muted">(50% of daily rate each)</small></th>
+                <th>Half days<br><small class="text-muted">(Salary settings amount, or 50% of daily rate)</small></th>
                 <th>Late / early leave<br><small class="text-muted">(minutes × hourly rate)</small></th>
                 <th>Total deduction</th>
             </tr>
@@ -97,9 +97,9 @@
 </div>
 <p class="text-muted" style="margin-top:8px;font-size:12px;">
     Period: {{ \Carbon\Carbon::parse($start)->format('d M Y') }} — {{ \Carbon\Carbon::parse($end)->format('d M Y') }}.
-    <b>Half day</b>: left before the shift's half-day mark, or arrived at/after it → 50% of the daily rate.
-    <b>Late / early leave</b> (only for shifts with it switched on): minutes missed in the part of the shift that should have been worked,
-    beyond the grace minutes, × hourly rate. Daily rate = monthly salary ÷ {{ $board['days_per_month'] }} (HRM → Settings → Payroll);
+    <b>Half day</b>: left before the shift's half-day mark, or arrived at/after it → the half-day amount in Salary settings, or 50% of the daily rate.
+    <b>Late / early leave</b> (when a rate is set, or the shift has it switched on): minutes missed in the part of the shift that should have been worked,
+    beyond the grace minutes, × the rate in Salary settings, or the hourly rate. Daily rate = monthly salary ÷ {{ $board['days_per_month'] ?: 'the days in that month' }} (HRM → Settings → Payroll);
     hourly rate = daily rate ÷ shift hours. Holidays, Sundays off and approved leave days are never deducted.
-    Rules are set per shift (HRM → Attendance → Shifts → Edit). These amounts are added as deductions when payroll is created.
+    Amounts come from HRM → Salary settings first, then from the shift (HRM → Attendance → Shifts → Edit). These amounts are added as deductions when payroll is created.
 </p>

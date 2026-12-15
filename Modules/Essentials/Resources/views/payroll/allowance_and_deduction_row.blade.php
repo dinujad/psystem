@@ -19,6 +19,9 @@
 <tr>
     <td>
         {!! Form::text($name_col . '[]', !empty($name) ? $name : null, ['class' => 'form-control input-sm' ]); !!}
+        @if(!empty($why))
+            <a href="#" class="pay-why small" data-uid="{{$employee}}" data-show="{{$why}}"><i class="fa fa-question-circle"></i> Why? See the days</a>
+        @endif
     </td>
     <td>
         {!! Form::select($type_col . '[]', ['fixed' => __('lang_v1.fixed'), 'percent' => __('lang_v1.percentage')], $amount_type, ['class' => 'form-control input-sm amount_type' ]); !!}

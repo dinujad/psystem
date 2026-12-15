@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\Controller;
 use Modules\Essentials\Entities\EssentialsHoliday;
+use Modules\Essentials\Utils\HolidayMonths;
 use Yajra\DataTables\Facades\DataTables;
 
 class EssentialsHolidayController extends Controller
@@ -108,7 +109,33 @@ class EssentialsHolidayController extends Controller
 
         $locations = BusinessLocation::forDropdown($business_id);
 
-        return view('essentials::holiday.index')->with(compact('locations', 'is_admin'));
+        $can_set = HolidayMonths::ready() && ($is_admin || auth()->user()->can('superadmin'));
+        $month = $this->month(request()->input('month'));
+        $calendar = HolidayMonths::calendar($business_id, $month);
+
+        return view('essentials::holiday.index')->with(compact('locations', 'is_admin', 'calendar', 'can_set'));
+    }
+
+    /** Save the holidays clicked on the month calendar and mark that month as set. */
+    public function saveMonth(Request $request)
+    {
+        $business_id = $request->session()->get('user.business_id');
+        $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
+        // Holidays change pay, so only admins may set them.
+        if ((! $is_admin && ! auth()->user()->can('superadmin')) || ! HolidayMonths::ready()) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $month = $this->month($request->input('month'));
+        HolidayMonths::save($business_id, $month, (array) $request->input('days', []), auth()->user()->id);
+
+        return redirect()->action([self::class, 'index'], ['month' => $month])
+            ->with('status', ['success' => 1, 'msg' => date('F Y', strtotime($month.'-01')).' holidays saved']);
+    }
+
+    private function month($value)
+    {
+        return preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/', (string) $value) ? $value : date('Y-m');
     }
 
     /**

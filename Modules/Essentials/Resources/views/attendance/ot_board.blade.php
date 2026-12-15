@@ -55,6 +55,8 @@
                                     <th>After-shift OT</th>
                                     <th>Sunday / holiday OT</th>
                                     <th>Day total</th>
+                                    <th class="text-right">Rate / hour</th>
+                                    <th class="text-right">Earned</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -69,6 +71,8 @@
                                         <td>{{ $day['after_hours'] }} h</td>
                                         <td>{{ $day['full_day_hours'] }} h</td>
                                         <td><strong>{{ $day['total_hours'] }} h</strong></td>
+                                        <td class="text-right">@format_currency($day['rate'])</td>
+                                        <td class="text-right"><strong>@format_currency($day['amount'])</strong></td>
                                     </tr>
                                 @endforeach
                             </tbody>
@@ -98,5 +102,5 @@
 <p class="text-muted" style="margin-top:8px;font-size:12px;">
     Period: {{ \Carbon\Carbon::parse($start)->format('d M Y') }} — {{ \Carbon\Carbon::parse($end)->format('d M Y') }}.
     Normal day OT = time before shift start and after shift end. On Sundays and on holidays added in HRM → Holidays,
-    every hour worked is OT (at the shift's Sunday / Holiday OT rate, or the normal OT rate if those are blank).
+    every hour worked is paid at the Sunday / Holiday rate (HRM → Salary settings, then the shift, then the normal OT rate).
 </p>

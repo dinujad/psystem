@@ -76,17 +76,21 @@ class EssentialsUtil extends Util
      *
      *  - normal  : working days — time before shift start (early) and after shift end (after),
      *              at the shift's OT rate.
-     *  - sunday  : every minute worked on a Sunday is OT, at the shift's Sunday OT rate
-     *              (falls back to the normal OT rate). A shift that explicitly lists Sunday as
-     *              a working day makes that Sunday a normal day.
+     *  - sunday  : Sunday is a holiday for every employee; every minute worked is paid at the
+     *              Sunday rate (falls back to the normal OT rate).
      *  - holiday : every minute worked on a holiday from HRM → Holidays is OT, at the shift's
      *              holiday OT rate (falls back to the normal OT rate). Holiday wins over Sunday.
      *
-     * Only employees on a fixed shift with an OT rate are OT-eligible (unchanged rule).
+     * Rates come from HRM → Salary settings (employee, then default), then the shift.
+     * Normal-day OT needs a fixed shift; Sunday and holiday work only needs a rate.
+     * Days before the join date and inside the no-pay days earn nothing.
      * The old early_* / after_* keys are kept for existing callers.
      */
     public function getOvertimeBreakdownForPeriod($user_id, $business_id, $start_date, $end_date, $include_open = false)
     {
+        $rules = SalaryRules::of($business_id, $user_id);
+        $start_date = SalaryRules::paidStart($rules, $start_date);
+
         $attendances = EssentialsAttendance::with('shift')
             ->where('business_id', $business_id)
             ->where('user_id', $user_id)
@@ -134,25 +138,29 @@ class EssentialsUtil extends Util
             $holidayName = $holidayLookup[$day_key] ?? null;
             if ($holidayName !== null) {
                 $dayType = 'holiday';
-            } elseif ($clock_in->isSunday() && empty($dayShift)) {
+            } elseif ($clock_in->isSunday()) {
                 $dayType = 'sunday';
             } else {
                 $dayType = 'normal';
             }
 
             if ($dayType === 'normal') {
-                $shift = $dayShift ?: $row->shift;
+                $shift = $dayShift ?: ($row->shift ?: $this->activeShiftOnDate($assignments, $day_key));
             } else {
                 // Off day: no shift applies today, so price it with the employee's current shift.
                 $shift = $dayShift ?: ($this->activeShiftOnDate($assignments, $day_key) ?: $row->shift);
             }
 
-            if (empty($shift) || $shift->type !== 'fixed_shift' || empty($shift->end_time) || empty($shift->start_time)) {
-                continue;
+            $hasTimes = ! empty($shift) && $shift->type === 'fixed_shift' && ! empty($shift->end_time) && ! empty($shift->start_time);
+            $baseRate = $rules['ot_rate_per_hour'] ?? ($hasTimes ? (float) $shift->ot_rate_per_hour : 0.0);
+            if ($dayType === 'normal') {
+                $rate = $hasTimes ? $baseRate : 0.0;
+            } else {
+                $own = $rules[$dayType.'_ot_rate_per_hour'];
+                $special = $hasTimes ? $shift->{$dayType.'_ot_rate_per_hour'} : null;
+                $rate = $own ?? ($special !== null && $special !== '' ? (float) $special : $baseRate);
             }
-
-            $baseRate = (float) $shift->ot_rate_per_hour;
-            if ($baseRate <= 0) {
+            if ($rate <= 0) {
                 continue;
             }
 
@@ -182,8 +190,8 @@ class EssentialsUtil extends Util
 
                 $minutes['early'] += $day_early;
                 $minutes['after'] += $day_after;
-                $amounts['early'] += ($day_early / 60) * $baseRate;
-                $amounts['after'] += ($day_after / 60) * $baseRate;
+                $amounts['early'] += ($day_early / 60) * $rate;
+                $amounts['after'] += ($day_after / 60) * $rate;
                 if ($day_early > 0) {
                     $dayKeys['early'][$day_key] = true;
                 }
@@ -195,9 +203,6 @@ class EssentialsUtil extends Util
                 if ($day_full <= 0) {
                     continue;
                 }
-
-                $special = $dayType === 'sunday' ? $shift->sunday_ot_rate_per_hour : $shift->holiday_ot_rate_per_hour;
-                $rate = ($special !== null && $special !== '') ? (float) $special : $baseRate;
 
                 $minutes[$dayType] += $day_full;
                 $amounts[$dayType] += ($day_full / 60) * $rate;
@@ -215,6 +220,8 @@ class EssentialsUtil extends Util
                 'after_hours' => number_format($day_after / 60, 2),
                 'full_day_hours' => number_format($day_full / 60, 2),
                 'total_hours' => number_format(($day_early + $day_after + $day_full) / 60, 2),
+                'rate' => $rate,
+                'amount' => round(($day_early + $day_after + $day_full) / 60 * $rate, 2),
             ];
         }
 
@@ -259,14 +266,17 @@ class EssentialsUtil extends Util
      * Half-day and short-time (late arrival / early leave) deductions for one employee.
      *
      * Rules (per shift, HRM → Shifts):
-     *  - Daily rate: monthly salary / "days per month" (Settings → Payroll, default 30),
+     *  - Daily rate: monthly salary / days in that month (or a fixed number: Settings → Payroll),
      *    weekly salary / 6, or the daily salary. Hourly rate = daily rate / shift length.
+     *  - Amounts set in HRM → Salary settings (late / early leave per hour, half-day amount) are
+     *    used instead of the calculated ones; 0 there means "do not deduct". With a half-day
+     *    amount and no mark on the shift, the middle of the shift is the half-day mark.
      *  - Half day: the employee leaves before the shift's half-day mark (worked the morning),
      *    or arrives at/after it (worked the afternoon). 50% of the daily rate is deducted.
      *  - Short time (if enabled on the shift): minutes missed inside the part of the shift
      *    the employee should have worked — late arrival + early leave — at the hourly rate.
      *    Lateness / early leave within the grace minutes is not counted.
-     *  - Nothing is deducted on holidays, Sundays without a Sunday shift, the shift's weekly
+     *  - Nothing is deducted on holidays, Sundays, unpaid first days, the shift's weekly
      *    off days, or days on approved leave. A day's deduction never exceeds the daily rate.
      *  - Several clock-ins on one day are treated as first clock-in → last clock-out.
      */
@@ -289,8 +299,9 @@ class EssentialsUtil extends Util
             return $result;
         }
 
-        $dailyRate = $this->dailyRateForUser($user, $business_id);
-        $result['daily_rate'] = round($dailyRate, 2);
+        $rules = SalaryRules::of($business_id, $user_id);
+        $start_date = SalaryRules::paidStart($rules, $start_date);
+        $result['daily_rate'] = round($this->dailyRateForUser($user, $business_id, $start_date), 2);
 
         $sessions = EssentialsAttendance::with('shift')
             ->where('business_id', $business_id)
@@ -340,8 +351,8 @@ class EssentialsUtil extends Util
             $weekday = strtolower($clock_in->format('l'));
 
             $dayShift = $this->shiftForDate($assignments, $clock_in);
-            if ($clock_in->isSunday() && empty($dayShift)) {
-                continue; // Sunday off: work on Sunday is OT, never a deduction.
+            if ($clock_in->isSunday()) {
+                continue; // Work on a Sunday is paid by the hour, never a deduction.
             }
             $shift = $dayShift ?: ($rows->first()->shift ?: $this->activeShiftOnDate($assignments, $date));
             if (empty($shift) || $shift->type !== 'fixed_shift' || empty($shift->start_time) || empty($shift->end_time)) {
@@ -351,9 +362,12 @@ class EssentialsUtil extends Util
                 continue; // The shift's weekly off day.
             }
 
-            $hasHalfDay = ! empty($shift->half_day_time);
-            $shortEnabled = ! empty($shift->short_time_deduction);
-            if (! $hasHalfDay && ! $shortEnabled) {
+            $halfFixed = $rules['half_day_amount'];
+            $hasHalfDay = $halfFixed === null ? ! empty($shift->half_day_time) : $halfFixed > 0;
+            $shiftShort = ! empty($shift->short_time_deduction);
+            $lateOn = $rules['late_rate_per_hour'] === null ? $shiftShort : $rules['late_rate_per_hour'] > 0;
+            $earlyOn = $rules['early_rate_per_hour'] === null ? $shiftShort : $rules['early_rate_per_hour'] > 0;
+            if (! $hasHalfDay && ! $lateOn && ! $earlyOn) {
                 continue;
             }
 
@@ -368,7 +382,9 @@ class EssentialsUtil extends Util
             $windowStart = $shiftStart;
             $windowEnd = $shiftEnd;
             $halfMark = null;
-            if ($hasHalfDay) {
+            if ($hasHalfDay && empty($shift->half_day_time)) {
+                $halfMark = $shiftStart->copy()->addMinutes(intdiv($shiftMinutes, 2));
+            } elseif ($hasHalfDay) {
                 $halfMark = \Carbon::parse($shiftStart->toDateString().' '.\Carbon::parse($shift->half_day_time)->format('H:i:s'));
                 if ($halfMark->lte($shiftStart)) {
                     $halfMark->addDay(); // Overnight shift: the mark is after midnight.
@@ -397,16 +413,20 @@ class EssentialsUtil extends Util
             if ($early <= $grace) {
                 $early = 0;
             }
-            $missed = min($windowMinutes, $late + $early);
+            $early = min($early, $windowMinutes - $late);
+            $missed = ($lateOn ? $late : 0) + ($earlyOn ? $early : 0);
 
+            $dailyRate = $this->dailyRateForUser($user, $business_id, $date);
+            $hourlyRate = $dailyRate / ($shiftMinutes / 60);
             $isHalf = $type !== 'full';
-            $halfAmount = $isHalf ? $dailyRate * 0.5 : 0.0;
-            $shortAmount = $shortEnabled ? ($missed / $shiftMinutes) * $dailyRate : 0.0;
-            if ($halfAmount + $shortAmount > $dailyRate) {
-                $shortAmount = max(0, $dailyRate - $halfAmount);
-            }
+            $halfAmount = $isHalf ? ($halfFixed ?? $dailyRate * 0.5) : 0.0;
+            $shortAmount = ($lateOn ? $late / 60 * ($rules['late_rate_per_hour'] ?? $hourlyRate) : 0.0)
+                + ($earlyOn ? $early / 60 * ($rules['early_rate_per_hour'] ?? $hourlyRate) : 0.0);
+            // One day can never cost more than that day's pay.
+            $halfAmount = min($halfAmount, $dailyRate);
+            $shortAmount = min($shortAmount, $dailyRate - $halfAmount);
 
-            if (! $isHalf && ($missed <= 0 || ! $shortEnabled)) {
+            if (! $isHalf && $missed <= 0) {
                 continue;
             }
 
@@ -414,7 +434,7 @@ class EssentialsUtil extends Util
                 $result['half_days']++;
                 $result['half_day_amount'] += $halfAmount;
             }
-            if ($shortEnabled && $missed > 0) {
+            if ($missed > 0) {
                 $result['short_minutes'] += $missed;
                 $result['short_amount'] += $shortAmount;
                 $shortDays++;
@@ -432,7 +452,7 @@ class EssentialsUtil extends Util
                     : ($type === 'half_afternoon' ? 'Half day (came late)' : 'Full day'),
                 'late_minutes' => $late,
                 'early_minutes' => $early,
-                'short_minutes' => $shortEnabled ? $missed : 0,
+                'short_minutes' => $missed,
                 'half_amount' => round($halfAmount, 2),
                 'short_amount' => round($shortAmount, 2),
                 'amount' => round($halfAmount + $shortAmount, 2),
@@ -496,8 +516,8 @@ class EssentialsUtil extends Util
         ];
     }
 
-    /** Daily pay used for half-day and short-time deductions. */
-    public function dailyRateForUser($user, $business_id)
+    /** Daily pay used for half-day and short-time deductions, in the month of $date. */
+    public function dailyRateForUser($user, $business_id, $date = null)
     {
         $salary = (float) $user->essentials_salary;
         if ($salary <= 0) {
@@ -510,22 +530,129 @@ class EssentialsUtil extends Util
             case 'week':
                 return $salary / 6;
             default:
-                return $salary / $this->deductionDaysPerMonth($business_id);
+                return $salary / ($this->deductionDaysPerMonth($business_id) ?: (int) date('t', strtotime($date ?: 'now')));
         }
     }
 
-    /** Settings → Payroll → "Days per month for daily rate" (default 30). */
+    /**
+     * Settings → Payroll → "One day's salary": 0 = monthly salary ÷ the days in that month,
+     * otherwise the fixed number of days to divide by.
+     */
     public function deductionDaysPerMonth($business_id)
     {
-        $json = DB::table('business')->where('id', $business_id)->value('essentials_settings');
-        $settings = ! empty($json) ? json_decode($json, true) : [];
-        $days = (int) ($settings['deduction_days_per_month'] ?? 0);
+        if (! array_key_exists($business_id, $this->daysPerMonth)) {
+            $json = DB::table('business')->where('id', $business_id)->value('essentials_settings');
+            $settings = ! empty($json) ? json_decode($json, true) : [];
+            $days = (int) ($settings['deduction_days_per_month'] ?? 0);
+            $fixed = ($settings['salary_days_basis'] ?? 'month') === 'fixed';
+            $this->daysPerMonth[$business_id] = $fixed ? ($days >= 1 && $days <= 31 ? $days : 30) : 0;
+        }
 
-        return $days >= 1 && $days <= 31 ? $days : 30;
+        return $this->daysPerMonth[$business_id];
+    }
+
+    private $daysPerMonth = [];
+
+    /**
+     * Basic salary, OT and deductions of one employee for a period, with the reason for every day.
+     * See SalarySheet for the rules. ['sheet' => ..., 'ot' => ..., 'cuts' => ...]
+     */
+    public function salarySheet($user, $business_id, $start_date, $end_date)
+    {
+        $start = substr((string) $start_date, 0, 10);
+        $end = substr((string) $end_date, 0, 10);
+        $ot = $this->getOvertimeBreakdownForPeriod($user->id, $business_id, $start, $end);
+        $cuts = $this->getAttendanceDeductionsForPeriod($user->id, $business_id, $start, $end);
+
+        $attendance = [];
+        $rows = EssentialsAttendance::where('business_id', $business_id)
+            ->where('user_id', $user->id)
+            ->whereDate('clock_in_time', '>=', $start)
+            ->whereDate('clock_in_time', '<=', $end)
+            ->orderBy('clock_in_time')
+            ->get(['clock_in_time', 'clock_out_time']);
+        foreach ($rows as $row) {
+            $date = substr((string) $row->clock_in_time, 0, 10);
+            $out = ! empty($row->clock_out_time) ? date('h:i A', strtotime($row->clock_out_time)) : '';
+            if (! isset($attendance[$date])) {
+                $attendance[$date] = ['in' => date('h:i A', strtotime($row->clock_in_time)), 'out' => '', 'open' => false];
+            }
+            $attendance[$date]['out'] = $out ?: $attendance[$date]['out'];
+            $attendance[$date]['open'] = $attendance[$date]['open'] || $out === '';
+        }
+
+        $sheet = SalarySheet::build([
+            'start' => $start,
+            'end' => $end,
+            'today' => \Carbon::today()->toDateString(),
+            'salary' => (float) $user->essentials_salary,
+            'pay_period' => $user->essentials_pay_period ?: 'month',
+            'days_per_month' => $this->deductionDaysPerMonth($business_id),
+            'rules' => SalaryRules::of($business_id, $user->id),
+            'holidays' => $this->holidayLookupForUser($business_id, $user->id, $start, $end),
+            'weekly_off' => $this->weeklyOffDates($business_id, $user->id, $start, $end),
+            'leaves' => $this->approvedLeaveDates($business_id, $user->id, $start, $end),
+            'attendance' => $attendance,
+            'ot_days' => $ot['days'],
+            'deduction_days' => $cuts['days'],
+        ]);
+
+        return ['sheet' => $sheet, 'ot' => $ot, 'cuts' => $cuts];
+    }
+
+    /** The same working in the form shown behind "Why?" in payroll and kept with the payslip. */
+    public function salaryWorking(array $result)
+    {
+        $sheet = $result['sheet'];
+        $ot = $result['ot'];
+        $cuts = $result['cuts'];
+        $sheet['ot'] = [];
+        foreach (['normal', 'sunday', 'holiday'] as $type) {
+            $sheet['ot'][$type] = ['hours' => $ot[$type.'_hours'], 'days' => $ot[$type.'_days'], 'amount' => $ot[$type.'_amount']];
+        }
+        $sheet['cuts'] = [
+            'half_days' => $cuts['half_days'],
+            'half_amount' => $cuts['half_day_amount'],
+            'short_hours' => $cuts['short_hours'],
+            'short_amount' => $cuts['short_amount'],
+        ];
+
+        return $sheet;
+    }
+
+    /** date => true for days on which the employee has shifts but none of them applies (e.g. Saturday off). */
+    public function weeklyOffDates($business_id, $user_id, $start_date, $end_date)
+    {
+        $assignments = EssentialsUserShift::join('essentials_shifts as s', 's.id', '=', 'essentials_user_shifts.essentials_shift_id')
+            ->where('essentials_user_shifts.user_id', $user_id)
+            ->where('s.business_id', $business_id)
+            ->select('essentials_user_shifts.start_date', 'essentials_user_shifts.end_date', 's.holidays', 's.working_days')
+            ->get();
+
+        $lookup = [];
+        for ($d = \Carbon::parse($start_date)->startOfDay(); $d->toDateString() <= $end_date; $d->addDay()) {
+            $date = $d->toDateString();
+            $active = 0;
+            $applies = false;
+            foreach ($assignments as $shift) {
+                $from = substr((string) $shift->start_date, 0, 10);
+                $to = substr((string) $shift->end_date, 0, 10);
+                if ($from === '' || $from > $date || ($to !== '' && $to < $date)) {
+                    continue;
+                }
+                $active++;
+                $applies = $applies || $this->shiftAppliesOnDay($shift, strtolower($d->format('l')));
+            }
+            if ($active > 0 && ! $applies) {
+                $lookup[$date] = true;
+            }
+        }
+
+        return $lookup;
     }
 
     /** date => true for days covered by the employee's approved leave. */
-    private function approvedLeaveDates($business_id, $user_id, $start_date, $end_date)
+    public function approvedLeaveDates($business_id, $user_id, $start_date, $end_date)
     {
         $leaves = EssentialsLeave::where('business_id', $business_id)
             ->where('user_id', $user_id)
@@ -552,7 +679,7 @@ class EssentialsUtil extends Util
      * date => holiday name, for holidays (HRM → Holidays) that apply to this employee:
      * business-wide holidays, or holidays for the employee's work location.
      */
-    private function holidayLookupForUser($business_id, $user_id, $start_date, $end_date)
+    public function holidayLookupForUser($business_id, $user_id, $start_date, $end_date)
     {
         $locationId = User::where('id', $user_id)->value('location_id');
 
@@ -1204,15 +1331,17 @@ class EssentialsUtil extends Util
         $absent = 0;
         $late = 0;
         $still_in = 0;
+        $offByUser = $this->offDayNames($business_id, $date);
 
         foreach ($users as $user) {
             $row = $attendance->get($user->id);
+            $offName = $offByUser[(string) $user->location_id] ?? $offByUser[''];
             $shift = ! empty($row) && ! empty($row->shift) ? $row->shift : $this->resolveShiftForUser($user->id, $now);
-            $expected = ! empty($shift);
+            $expected = ! empty($shift) && $offName === null;
             $clock_in = ! empty($row) ? \Carbon::parse($row->clock_in_time) : null;
             $clock_out = ! empty($row) && ! empty($row->clock_out_time) ? \Carbon::parse($row->clock_out_time) : null;
             $late_minutes = 0;
-            if ($clock_in && ! empty($shift) && ! empty($shift->start_time)) {
+            if ($clock_in && $offName === null && ! empty($shift) && ! empty($shift->start_time)) {
                 $shift_start = \Carbon::parse($date.' '.\Carbon::parse($shift->start_time)->format('H:i:s'));
                 if ($clock_in->gt($shift_start)) {
                     $late_minutes = $shift_start->diffInMinutes($clock_in);
@@ -1240,7 +1369,7 @@ class EssentialsUtil extends Util
             $rows[] = [
                 'user_id' => $user->id,
                 'name' => trim($user->user_full_name ?: ($user->first_name.' '.$user->last_name)),
-                'shift' => ! empty($shift) ? $shift->name : '',
+                'shift' => $offName !== null ? $offName : (! empty($shift) ? $shift->name : ''),
                 'status' => $status,
                 'expected' => $expected,
                 'clock_in' => $clock_in ? $clock_in->format('Y-m-d H:i:s') : '',
@@ -1260,6 +1389,27 @@ class EssentialsUtil extends Util
             'still_in' => $still_in,
             'rows' => $rows,
         ];
+    }
+
+    /**
+     * Name of the off day ("Sunday", or the holiday) on a date, per location id; '' = any other
+     * location. NULL = a working day. Sunday is a holiday for everyone.
+     */
+    private function offDayNames($business_id, $date)
+    {
+        $names = ['' => \Carbon::parse($date)->isSunday() ? 'Sunday — holiday' : null];
+        $holidays = EssentialsHoliday::where('business_id', $business_id)
+            ->whereDate('start_date', '<=', $date)
+            ->whereDate('end_date', '>=', $date)
+            ->get();
+        foreach ($holidays->whereNull('location_id') as $holiday) {
+            $names[''] = 'Holiday: '.($holiday->name ?: 'Holiday');
+        }
+        foreach ($holidays->whereNotNull('location_id') as $holiday) {
+            $names[(string) $holiday->location_id] = $names[''] ?? 'Holiday: '.($holiday->name ?: 'Holiday');
+        }
+
+        return $names;
     }
 
     public function markArrivalNow($business_id, $user_id, $location = null)
@@ -1446,7 +1596,7 @@ class EssentialsUtil extends Util
         for ($day = $start->copy(); $day->lte($end); $day->addDay()) {
             $date = $day->toDateString();
             $weekday = $day->format('l');
-            $holidayName = $holidayLookup[$date] ?? null;
+            $holidayName = $holidayLookup[$date] ?? ($day->isSunday() ? 'Sunday' : null);
             foreach ($users as $user) {
                 $key = $date.'-'.$user->id;
                 $record = $attendance->get($key);
@@ -1484,7 +1634,7 @@ class EssentialsUtil extends Util
                 $clock_in = \Carbon::parse($record->clock_in_time);
                 $clock_out = ! empty($record->clock_out_time) ? \Carbon::parse($record->clock_out_time) : null;
                 $late_minutes = 0;
-                if (! empty($shift) && ! empty($shift->start_time)) {
+                if (! $holidayName && ! empty($shift) && ! empty($shift->start_time)) {
                     $shift_start = \Carbon::parse($date.' '.\Carbon::parse($shift->start_time)->format('H:i:s'));
                     if ($clock_in->gt($shift_start)) {
                         $late_minutes = $shift_start->diffInMinutes($clock_in);

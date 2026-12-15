@@ -1,3 +1,4 @@
+@include('essentials::payroll._working_script')
 <script type="text/javascript">
 $(document).ready( function () {
 
@@ -83,7 +84,7 @@ $(document).ready( function () {
         //calculate basic salary
     	let total_duration = __read_number($("input#essentials_duration_"+id));
 	    let amount_per_unit_duration = __read_number($("input#essentials_amount_per_unit_duration_"+id));
-	    let total = total_duration * amount_per_unit_duration;
+	    let total = Math.round(total_duration * amount_per_unit_duration * 100) / 100;
 	    __write_number($("input#total_"+id), total, false, 2);
 
         //calculate total allownace
@@ -113,7 +114,7 @@ $(document).ready( function () {
         $('#total_deductions_'+id).text(__currency_trans_from_en(total_deduction, true));
 
         //calculate gross amount
-        var gross_amount = total + total_allowance - total_deduction;
+        var gross_amount = Math.round((total + total_allowance - total_deduction) * 100) / 100;
         $('#gross_amount_'+id).val(gross_amount);
         $('#gross_amount_text_'+id).text(__currency_trans_from_en(gross_amount, true));
     }

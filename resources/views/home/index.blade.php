@@ -2,6 +2,7 @@
 @section('title', __('home.home'))
 
 @section('content')
+    @includeIf('essentials::holiday._reminder')
 
     <div class="pw-dashboard tw-pb-6 xl:tw-pb-0">
         {{-- Hero header --}}
@@ -149,8 +150,8 @@
                 @empty
                     <p style="margin:0;color:#6b7280;font-size:13px;">No overdue cheques.</p>
                 @endforelse
-            </div>
                 <a href="{{ route('inventory.purchases.due_cheques', ['filter' => 'cleared']) }}" style="display:block;margin-top:8px;padding-top:8px;border-top:1px solid #f3f4f6;font-size:12px;font-weight:700;color:#6b7280;">Old cheque missing here? Find it or add it →</a>
+            </div>
             <div style="background:#fff;border:1px solid #fde68a;border-radius:14px;padding:14px 16px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
                     <div style="font-size:14px;font-weight:800;color:#92400e;"><i class="fas fa-clock"></i> Cheques due soon <span style="background:#fef3c7;border-radius:999px;padding:2px 8px;font-size:12px;">{{ (int) ($dueSoonChequeCount ?? 0) }}</span></div>
@@ -677,8 +678,8 @@
                                                 <tr>
                                                     <th>@lang('contact.customer')</th>
                                                     <th>@lang('sale.invoice_no')</th>
-                                                    <th>@lang('home.due_amount')</th>
                                                     <th>@lang('lang_v1.due_date')</th>
+                                                    <th>@lang('home.due_amount')</th>
                                                     <th>@lang('messages.action')</th>
                                                 </tr>
                                             </thead>
@@ -735,8 +736,8 @@
                                                 <tr>
                                                     <th>@lang('purchase.supplier')</th>
                                                     <th>@lang('purchase.ref_no')</th>
-                                                    <th>@lang('home.due_amount')</th>
                                                     <th>@lang('lang_v1.due_date')</th>
+                                                    <th>@lang('home.due_amount')</th>
                                                     <th>@lang('messages.action')</th>
                                                 </tr>
                                             </thead>

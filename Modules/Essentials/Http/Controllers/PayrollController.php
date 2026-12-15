@@ -24,6 +24,7 @@ use Modules\Essentials\Entities\EssentialsUserSalesTarget;
 use Modules\Essentials\Entities\PayrollGroup;
 use Modules\Essentials\Notifications\PayrollNotification;
 use Modules\Essentials\Utils\EssentialsUtil;
+use Modules\Essentials\Utils\SalaryRules;
 use Yajra\DataTables\Facades\DataTables;
 
 class PayrollController extends Controller
@@ -214,6 +215,15 @@ class PayrollController extends Controller
                             ->find($add_payroll_for);
 
             $payrolls = [];
+            // $key links the line to the days behind it ("Why?" on the form).
+            $addLine = function ($employee_id, $type, $name, $amount, $key = null) use (&$payrolls) {
+                $list = $type.'s';
+                $payrolls[$employee_id][$list][$type.'_names'][] = $name;
+                $payrolls[$employee_id][$list][$type.'_amounts'][] = $amount;
+                $payrolls[$employee_id][$list][$type.'_types'][] = 'fixed';
+                $payrolls[$employee_id][$list][$type.'_percents'][] = 0;
+                $payrolls[$employee_id][$list][$type.'_keys'][count($payrolls[$employee_id][$list][$type.'_names']) - 1] = $key;
+            };
             foreach ($employees as $employee) {
 
                 //get employee info
@@ -226,7 +236,12 @@ class PayrollController extends Controller
                 //get total work duration of employee(attendance)
                 $payrolls[$employee->id]['total_work_duration'] = $this->essentialsUtil->getTotalWorkDuration('hour', $employee->id, $business_id, $start_date, $end_date->format('Y-m-d'));
 
-                $overtime = $this->essentialsUtil->getOvertimeForPeriod($employee->id, $business_id, $start_date, $end_date->format('Y-m-d'));
+                // Basic salary by the days worked, OT and deductions, with the reason for every day.
+                $salarySheet = $this->essentialsUtil->salarySheet($employee, $business_id, $start_date, $end_date->format('Y-m-d'));
+                $payrolls[$employee->id]['basic'] = $salarySheet['sheet']['basic'];
+                $payrolls[$employee->id]['working'] = $this->essentialsUtil->salaryWorking($salarySheet);
+
+                $overtime = $salarySheet['ot'];
                 $payrolls[$employee->id]['ot_hours'] = $overtime['hours'];
                 $payrolls[$employee->id]['ot_breakdown'] = [
                     'normal' => $overtime['normal_hours'],
@@ -240,31 +255,22 @@ class PayrollController extends Controller
                     'holiday' => 'Holiday OT',
                 ] as $otType => $otLabel) {
                     if ($overtime[$otType.'_amount'] > 0) {
-                        $payrolls[$employee->id]['allowances']['allowance_names'][] = $otLabel.' ('.$overtime[$otType.'_hours'].' h)';
-                        $payrolls[$employee->id]['allowances']['allowance_amounts'][] = $overtime[$otType.'_amount'];
-                        $payrolls[$employee->id]['allowances']['allowance_types'][] = 'fixed';
-                        $payrolls[$employee->id]['allowances']['allowance_percents'][] = 0;
+                        $addLine($employee->id, 'allowance', $otLabel.' ('.$overtime[$otType.'_hours'].' h)', $overtime[$otType.'_amount'], $otType);
                     }
                 }
 
-                // Half-day and late / early-leave deductions (rules on the shift).
-                $attendanceDeductions = $this->essentialsUtil->getAttendanceDeductionsForPeriod($employee->id, $business_id, $start_date, $end_date->format('Y-m-d'));
+                // Half-day and late / early-leave deductions (Salary settings, then the shift).
+                $attendanceDeductions = $salarySheet['cuts'];
                 $payrolls[$employee->id]['attendance_deductions'] = [
                     'half_days' => $attendanceDeductions['half_days'],
                     'short_hours' => $attendanceDeductions['short_hours'],
                     'daily_rate' => $attendanceDeductions['daily_rate'],
                 ];
                 if ($attendanceDeductions['half_day_amount'] > 0) {
-                    $payrolls[$employee->id]['deductions']['deduction_names'][] = 'Half day ('.$attendanceDeductions['half_days'].' day'.($attendanceDeductions['half_days'] == 1 ? '' : 's').')';
-                    $payrolls[$employee->id]['deductions']['deduction_amounts'][] = $attendanceDeductions['half_day_amount'];
-                    $payrolls[$employee->id]['deductions']['deduction_types'][] = 'fixed';
-                    $payrolls[$employee->id]['deductions']['deduction_percents'][] = 0;
+                    $addLine($employee->id, 'deduction', 'Half day ('.$attendanceDeductions['half_days'].' day'.($attendanceDeductions['half_days'] == 1 ? '' : 's').')', $attendanceDeductions['half_day_amount'], 'half');
                 }
                 if ($attendanceDeductions['short_amount'] > 0) {
-                    $payrolls[$employee->id]['deductions']['deduction_names'][] = 'Late / early leave ('.$attendanceDeductions['short_hours'].' h)';
-                    $payrolls[$employee->id]['deductions']['deduction_amounts'][] = $attendanceDeductions['short_amount'];
-                    $payrolls[$employee->id]['deductions']['deduction_types'][] = 'fixed';
-                    $payrolls[$employee->id]['deductions']['deduction_percents'][] = 0;
+                    $addLine($employee->id, 'deduction', 'Late / early leave ('.$attendanceDeductions['short_hours'].' h)', $attendanceDeductions['short_amount'], 'short');
                 }
 
                 //get total earned commission for employee
@@ -385,6 +391,7 @@ class PayrollController extends Controller
                 $payroll['payment_status'] = 'due';
                 $payroll['status'] = 'final';
                 $payroll['location_id'] = $locationId;
+                $payroll['final_total'] = $this->roundedTotal($payroll['final_total']);
                 $payroll['total_before_tax'] = $payroll['final_total'];
                 $payroll['essentials_amount_per_unit_duration'] = $this->moduleUtil->num_uf($payroll['essentials_amount_per_unit_duration']);
 
@@ -406,6 +413,7 @@ class PayrollController extends Controller
 
                 $transaction = Transaction::create($payroll);
                 $transaction_ids[] = $transaction->id;
+                $this->keepWorking($transaction);
                 $this->linkPayrollToAccounting($transaction);
 
                 if ($notify_employee && $payroll_group->status == 'final') {
@@ -431,6 +439,41 @@ class PayrollController extends Controller
         }
 
         return redirect()->action([\Modules\Essentials\Http\Controllers\PayrollController::class, 'index'])->with('status', $output);
+    }
+
+    /** Cents only: a longer fraction would leave a payslip "partially paid" after full payment. */
+    private function roundedTotal($value)
+    {
+        return round((float) $value, 2);
+    }
+
+    /** Keep the day-by-day working with the payslip, as it was on the day payroll was made. */
+    private function keepWorking($transaction)
+    {
+        if (! SalaryRules::ready()) {
+            return;
+        }
+        $employee = User::where('business_id', $transaction->business_id)->find($transaction->expense_for);
+        if (empty($employee)) {
+            return;
+        }
+        $start = substr((string) $transaction->transaction_date, 0, 10);
+        $result = $this->essentialsUtil->salarySheet($employee, $transaction->business_id, $start, date('Y-m-t', strtotime($start)));
+        DB::table('essentials_payroll_details')->updateOrInsert(
+            ['transaction_id' => $transaction->id],
+            ['details' => json_encode($this->essentialsUtil->salaryWorking($result)), 'created_at' => \Carbon::now(), 'updated_at' => \Carbon::now()]
+        );
+    }
+
+    /** The kept working of a payslip, or NULL (payslips made before this was added). */
+    private function workingOf($transaction_id)
+    {
+        if (! SalaryRules::ready()) {
+            return null;
+        }
+        $details = DB::table('essentials_payroll_details')->where('transaction_id', $transaction_id)->value('details');
+
+        return ! empty($details) ? json_decode($details, true) : null;
     }
 
     private function linkPayrollToAccounting($transaction)
@@ -563,8 +606,10 @@ class PayrollController extends Controller
         $payroll->transaction_for->id, $business_id, $start_of_month->format('Y-m-d'),
         $end_of_month->format('Y-m-d'));
 
+        $working = $this->workingOf($payroll->id);
+
         return view('essentials::payroll.show')
-        ->with(compact('payroll', 'month_name', 'allowances', 'deductions', 'year', 'payment_types',
+        ->with(compact('working', 'payroll', 'month_name', 'allowances', 'deductions', 'year', 'payment_types',
         'bank_details', 'designation', 'department', 'final_total_in_words', 'total_leaves', 'days_in_a_month',
         'total_work_duration', 'location', 'total_days_present'));
     }
@@ -614,6 +659,7 @@ class PayrollController extends Controller
             $input = $request->only(['essentials_duration', 'essentials_amount_per_unit_duration', 'final_total', 'essentials_duration_unit']);
 
             $input['essentials_amount_per_unit_duration'] = $this->moduleUtil->num_uf($input['essentials_amount_per_unit_duration']);
+            $input['final_total'] = $this->roundedTotal($input['final_total']);
             $input['total_before_tax'] = $input['final_total'];
 
             //get pay componentes
@@ -683,6 +729,10 @@ class PayrollController extends Controller
                     AccountTransaction::whereIn('transaction_id', $transaction_ids)->delete();
                     //delete all transaction payments
                     TransactionPayment::whereIn('transaction_id', $transaction_ids)->delete();
+
+                    if (SalaryRules::ready()) {
+                        DB::table('essentials_payroll_details')->whereIn('transaction_id', $transaction_ids)->delete();
+                    }
 
                     $payroll_group->payrollGroupTransactions()->delete();
                     $payroll_group->delete();
@@ -889,6 +939,7 @@ class PayrollController extends Controller
             }
             //transaction info
             $payrolls[$transaction->expense_for]['transaction_id'] = $transaction->id;
+            $payrolls[$transaction->expense_for]['working'] = $this->workingOf($transaction->id);
 
             //get employee info
             $payrolls[$transaction->expense_for]['name'] = $transaction->transaction_for->user_full_name ?? '';
@@ -958,6 +1009,7 @@ class PayrollController extends Controller
             foreach ($payrolls as $key => $payroll) {
                 $transaction_id = $payroll['transaction_id'];
 
+                $payroll['final_total'] = $this->roundedTotal($payroll['final_total']);
                 $payroll['total_before_tax'] = $payroll['final_total'];
                 $payroll['essentials_amount_per_unit_duration'] = $this->moduleUtil->num_uf($payroll['essentials_amount_per_unit_duration']);
 

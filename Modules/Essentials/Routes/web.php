@@ -88,7 +88,13 @@ Route::middleware('web', 'authh', 'auth', 'SetSessionData', 'language', 'timezon
         Route::get('/payroll-group/{id}/add-payment', [Modules\Essentials\Http\Controllers\PayrollController::class, 'addPayment']);
         Route::post('/post-payment-payroll-group', [Modules\Essentials\Http\Controllers\PayrollController::class, 'postAddPayment']);
         Route::resource('/payroll', 'Modules\Essentials\Http\Controllers\PayrollController');
+        Route::post('/holiday-month', [Modules\Essentials\Http\Controllers\EssentialsHolidayController::class, 'saveMonth']);
         Route::resource('/holiday', 'EssentialsHolidayController');
+        Route::get('/salary-settings', [Modules\Essentials\Http\Controllers\SalarySettingsController::class, 'index']);
+        Route::post('/salary-settings', [Modules\Essentials\Http\Controllers\SalarySettingsController::class, 'store']);
+        Route::get('/attendance-sheet', [Modules\Essentials\Http\Controllers\AttendanceSheetController::class, 'index']);
+        Route::post('/attendance-sheet/one-day', [Modules\Essentials\Http\Controllers\AttendanceSheetController::class, 'storeOneDay']);
+        Route::post('/attendance-sheet', [Modules\Essentials\Http\Controllers\AttendanceSheetController::class, 'store']);
 
         Route::get('/shift/assign-users/{shift_id}', [Modules\Essentials\Http\Controllers\ShiftController::class, 'getAssignUsers']);
         Route::post('/shift/assign-users', [Modules\Essentials\Http\Controllers\ShiftController::class, 'postAssignUsers']);

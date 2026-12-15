@@ -85,7 +85,12 @@
                         </tr>
                         @foreach($payrolls as $employee => $payroll)
                             @php
-                                if ($action != 'edit') {
+                                if ($action != 'edit' && !empty($payroll['basic'])) {
+                                    $total_work_duration = $payroll['basic']['duration'];
+                                    $amount_per_unit_duration = $payroll['basic']['rate'];
+                                    $duration_unit = ['month' => __('lang_v1.month'), 'week' => __('essentials::lang.week'), 'day' => __('lang_v1.day')][$payroll['basic']['unit']];
+                                    $total = $payroll['basic']['amount'];
+                                } elseif ($action != 'edit') {
                                     $amount_per_unit_duration = (double)$payroll['essentials_salary'];
                                     $total_work_duration = 1;
                                     $duration_unit = __('lang_v1.month');
@@ -145,6 +150,10 @@
                                         {{__('essentials::lang.attendance')}}:
                                     </b>
                                     {{$payroll['total_days_worked']}} @lang('lang_v1.days')
+                                    @if(!empty($payroll['working']))
+                                        <br><br>
+                                        @include('essentials::payroll._working_summary', ['working' => $payroll['working'], 'uid' => $employee])
+                                    @endif
                                 </td>
                                 <td>
                                     {!! Form::label('essentials_duration_'.$employee, __( 'essentials::lang.total_work_duration' ) . ':*') !!}
@@ -180,7 +189,7 @@
                                                 @endphp
                                                 @if(!empty($payroll['allowances']))
                                                     @foreach($payroll['allowances']['allowance_names'] as $key => $value)
-                                                        @include('essentials::payroll.allowance_and_deduction_row', ['add_button' => $loop->index == 0 ? true : false, 'type' => 'allowance', 'name' => $value, 'value' => $payroll['allowances']['allowance_amounts'][$key], 'amount_type' => $payroll['allowances']['allowance_types'][$key],
+                                                        @include('essentials::payroll.allowance_and_deduction_row', ['add_button' => $loop->index == 0 ? true : false, 'type' => 'allowance', 'name' => $value, 'value' => $payroll['allowances']['allowance_amounts'][$key], 'amount_type' => $payroll['allowances']['allowance_types'][$key], 'why' => $payroll['allowances']['allowance_keys'][$key] ?? null,
                                                         'percent' => $payroll['allowances']['allowance_percents'][$key] ])
 
                                                         @php
@@ -221,7 +230,7 @@
                                                 @if(!empty($payroll['deductions']))
                                                     @foreach($payroll['deductions']['deduction_names'] as $key => $value)
                                                         @include('essentials::payroll.allowance_and_deduction_row', ['add_button' => $loop->index == 0 ? true : false, 'type' => 'deduction', 'name' => $value, 'value' => $payroll['deductions']['deduction_amounts'][$key], 
-                                                        'amount_type' => $payroll['deductions']['deduction_types'][$key], 'percent' => $payroll['deductions']['deduction_percents'][$key]])
+                                                        'amount_type' => $payroll['deductions']['deduction_types'][$key], 'why' => $payroll['deductions']['deduction_keys'][$key] ?? null, 'percent' => $payroll['deductions']['deduction_percents'][$key]])
 
                                                         @php
                                                             $total_deductions += $payroll['deductions']['deduction_amounts'][$key];
@@ -251,6 +260,13 @@
                                     {!! Form::hidden('payrolls['.$employee.'][final_total]', 0, ['id' => 'gross_amount_'.$employee, 'class' => 'gross_amount']); !!}
                                 </td>
                             </tr>
+                            @if(!empty($payroll['working']))
+                                <tr class="pay-work-row" id="pay_work_{{$employee}}" style="display:none;">
+                                    <td colspan="5">
+                                        @include('essentials::payroll._working', ['working' => $payroll['working'], 'uid' => $employee])
+                                    </td>
+                                </tr>
+                            @endif
                             <tr>
                                 <td colspan="5">
                                     <div class="form-group">

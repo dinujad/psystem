@@ -18,6 +18,7 @@ use Modules\Essentials\Entities\EssentialsTodoComment;
 use Modules\Essentials\Entities\EssentialsUserAllowancesAndDeduction;
 use Modules\Essentials\Entities\Reminder;
 use Modules\Essentials\Entities\ToDo;
+use Modules\Essentials\Utils\SalaryRules;
 
 class DataController extends Controller
 {
@@ -402,7 +403,10 @@ class DataController extends Controller
 
             $locations = BusinessLocation::forDropdown($business_id, false, false, true, false);
 
-            return view('essentials::partials.user_form_part', compact('departments', 'designations', 'user', 'pay_comoponenets', 'allowance_deduction_ids', 'locations'))
+            $salary_rules = ! empty($user) ? SalaryRules::row($business_id, $user->id) : null;
+            $salary_ready = SalaryRules::ready();
+
+            return view('essentials::partials.user_form_part', compact('salary_rules', 'salary_ready', 'departments', 'designations', 'user', 'pay_comoponenets', 'allowance_deduction_ids', 'locations'))
                 ->render();
         } elseif ($data['view'] == 'manage_user.show') {
             $user = ! empty($data['user']) ? $data['user'] : null;
@@ -431,6 +435,15 @@ class DataController extends Controller
             $user->essentials_pay_cycle = request()->input('essentials_pay_cycle');
             $user->location_id = request()->input('location_id');
             $user->save();
+
+            if (request()->input('has_join_fields')) {
+                $joined = strtotime((string) request()->input('salary_joined_on'));
+                $first_days = min(92, max(0, (int) request()->input('salary_no_pay_days')));
+                SalaryRules::save($user->business_id, $user->id, [
+                    'joined_on' => $joined ? date('Y-m-d', $joined) : null,
+                    'no_pay_days' => $joined && request()->input('salary_no_pay_first') ? $first_days : 0,
+                ], auth()->id());
+            }
 
             $non_deleteable_pc_ids = $this->getNonDeletablePayComponents($user->business_id, $user->id);
 
