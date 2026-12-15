@@ -839,7 +839,14 @@ class SellController extends Controller
         $status_color_in_activity = Transaction::sales_order_statuses();
         $sales_orders = $sell->salesOrders();
 
-        return view('sale_pos.show')
+        // Popups load this by ajax. Opened as a normal link it needs a full page.
+        $otherDue = collect();
+        if (! request()->ajax()) {
+            $sell->load(['location', 'sales_person', 'payment_lines.payment_account', 'payment_lines.created_user']);
+            $otherDue = $this->otherUnpaidInvoices($sell);
+        }
+
+        return view(request()->ajax() ? 'sale_pos.show' : 'sale_pos.show_page')
             ->with(compact(
                 'taxes',
                 'sell',
@@ -853,8 +860,36 @@ class SellController extends Controller
                 'statuses',
                 'status_color_in_activity',
                 'sales_orders',
-                'line_taxes'
+                'line_taxes',
+                'otherDue'
             ));
+    }
+
+    /** Other open invoices of the same customer, oldest first. Not for the shared walk-in customer. */
+    private function otherUnpaidInvoices(Transaction $sell)
+    {
+        if (empty($sell->contact) || $sell->contact->is_default) {
+            return collect();
+        }
+
+        $query = Transaction::where('business_id', $sell->business_id)
+            ->where('contact_id', $sell->contact_id)
+            ->where('id', '!=', $sell->id)
+            ->where('type', 'sell')
+            ->where('status', 'final')
+            ->whereIn('payment_status', ['due', 'partial']);
+
+        $user = auth()->user();
+        if (! $user->can('sell.view') && ! $user->can('direct_sell.access')) {
+            $query->where('created_by', $user->id);
+        }
+
+        return $query->select('transactions.*')
+            ->selectRaw('(SELECT COALESCE(SUM(IF(tp.is_return = 1, -1 * tp.amount, tp.amount)), 0)
+                FROM transaction_payments tp WHERE tp.transaction_id = transactions.id) as paid_total')
+            ->orderBy('transaction_date')
+            ->limit(20)
+            ->get();
     }
 
     /**
