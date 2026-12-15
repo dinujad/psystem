@@ -1,4 +1,10 @@
 <div id="today_location_rule" data-require="{{ $can_manage ? 0 : 1 }}"></div>
+@if($can_manage)
+    <div style="margin-bottom:12px;">
+        <button type="button" class="btn btn-primary manual-attendance"><i class="fa fa-plus"></i> Manual attendance</button>
+        <a class="btn btn-default" href="{{ action([\Modules\Essentials\Http\Controllers\AttendanceSheetController::class, 'index']) }}">Full month sheet</a>
+    </div>
+@endif
 <div class="row" style="margin-bottom:12px;">
     <div class="col-md-3">
         <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px 14px;">
@@ -65,6 +71,9 @@
                         @else
                             <span class="text-muted">Done</span>
                         @endif
+                        @if($can_manage)
+                            <button type="button" class="btn btn-default btn-sm manual-attendance" data-user="{{ $row['user_id'] }}" data-in="{{ substr($row['clock_in'], 11, 5) }}" data-out="{{ substr($row['clock_out'], 11, 5) }}">Enter time</button>
+                        @endif
                     </td>
                 </tr>
             @endforeach
@@ -73,7 +82,7 @@
 </div>
 @if($can_manage)
     <button type="button" class="btn btn-primary" id="end_day_btn">End day</button>
-    <p class="help-block">Attend mark saves the current time and starts working time. Out stops that person. End day closes everyone still in and shows today's present and absent. Marking someone else does not check location.</p>
+    <p class="help-block">Attend mark saves the current time and starts working time. Enter time saves the time you type. Out stops that person. End day closes everyone still in and shows today's present and absent. Marking someone else does not check location; your own attendance works only within 100m of the office.</p>
 @else
     <p class="help-block">You can mark attendance only within 100m of the office. Allow location on your phone.</p>
 @endif

@@ -374,8 +374,7 @@ class ProductionController extends Controller
             $businessId = (int) $request->session()->get('user.business_id');
             $user = auth()->user();
             $myWork = app(\Modules\Essentials\Utils\EssentialsUtil::class)->myHomeAttendance((int) $user->id, $businessId);
-            $isBusinessAdmin = app(\App\Utils\Util::class)->is_admin($user, $businessId);
-            $myWork['require_location'] = (! $user->can('essentials.crud_all_attendance') && ! $isBusinessAdmin) ? 1 : 0;
+            $myWork['require_location'] = 1;
             $myWork['can_self_mark'] = true;
         } catch (\Throwable $e) {
             \Log::warning('section attendance widget failed: '.$e->getMessage());

@@ -4,6 +4,47 @@
 <script type="text/javascript">
 	$(document).ready( function(){
         $('#essentials_dob').datepicker();
+
+        // Own attendance button in the header: the place is read first, the server checks it.
+        $('#my_attendance_btn').on('click', function () {
+            var btn = $(this);
+            function stop(msg) {
+                toastr.error(msg);
+                btn.prop('disabled', false);
+            }
+            if (!navigator.geolocation) {
+                stop('This browser cannot read your location.');
+                return;
+            }
+            btn.prop('disabled', true);
+            navigator.geolocation.getCurrentPosition(function (position) {
+                $.post(btn.data('url'), {
+                    user_id: btn.data('user'),
+                    latitude: position.coords.latitude,
+                    longitude: position.coords.longitude,
+                    _token: '{{ csrf_token() }}'
+                }, function (result) {
+                    if (!result.success) {
+                        stop(result.msg);
+                        return;
+                    }
+                    toastr.success(result.msg);
+                    // Reloading would lose an unfinished sale or form, so only the button changes.
+                    if (String(btn.data('url')).indexOf('today-arrive') !== -1) {
+                        btn.data('url', "{{ url('hrm/attendance/today-out') }}").prop('disabled', false)
+                            .removeClass('btn-success').addClass('btn-warning').html('<i class="fas fa-map-marker-alt"></i> Out');
+                    } else {
+                        btn.remove();
+                    }
+                    if (document.getElementById('home_my_work')) { window.location.reload(); }
+                }).fail(function () { stop('Could not mark attendance.'); });
+            }, function (error) {
+                stop(error.code === 1
+                    ? 'Allow location for this site. You can mark attendance only within 100m of the office.'
+                    : 'Could not find your location. Turn on GPS and try again.');
+            }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+        });
+
 		$('.clock_in_btn, .clock_out_btn').click( function() {
             var type = $(this).data('type');
             if (type == 'clock_in') {

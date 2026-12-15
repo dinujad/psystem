@@ -39,28 +39,24 @@ class EssentialsServiceProvider extends ServiceProvider
             });
 
             view::composer(['essentials::layouts.partials.header_part'], function ($view) {
-                $is_employee_allowed = false;
-                $clock_in = null;
+                $my_attendance = null;
     
                 $module_util = new ModuleUtil();
                 if ($module_util->isModuleInstalled('Essentials')) {
                     $business_id = session()->get('user.business_id');
     
-                    //Check if employee are allowed or not to enter own attendance.
-                    $is_employee_allowed = auth()->user()->can('essentials.allow_users_for_attendance_from_web');
-    
-                    //Check if clocked in or not.
-                    $clock_in = EssentialsAttendance::where('essentials_attendances.business_id', $business_id)
-                                    ->leftjoin('essentials_shifts as es', 'es.id', '=', 'essentials_attendances.essentials_shift_id')
+                    //Every staff login marks its own attendance, whatever the role: absent, in or out today.
+                    if (auth()->user()->user_type === 'user') {
+                        $today = EssentialsAttendance::where('business_id', $business_id)
                                     ->where('user_id', auth()->user()->id)
-                                    ->whereNull('clock_out_time')
-                                    ->select([
-                                        'clock_in_time', 'es.name as shift_name', 'es.start_time', 'es.end_time',
-                                    ])
-                                    ->first();
+                                    ->whereDate('clock_in_time', \Carbon::today()->toDateString())
+                                    ->orderByDesc('clock_in_time')
+                                    ->first(['clock_in_time', 'clock_out_time']);
+                        $my_attendance = empty($today) ? 'absent' : (empty($today->clock_out_time) ? 'in' : 'out');
+                    }
                 }
     
-                $view->with(compact('is_employee_allowed', 'clock_in'));
+                $view->with(compact('my_attendance'));
             });
         
             view::composer(['essentials::attendance.clock_in_clock_out_modal',
@@ -71,11 +67,7 @@ class EssentialsServiceProvider extends ServiceProvider
                 $settings = session()->get('business.essentials_settings');
                 $settings = ! empty($settings) ? json_decode($settings, true) : [];
                 $is_location_required = ! empty($settings['is_location_required']) ? true : false;
-                $module_util = new ModuleUtil();
-                $business_id = session()->get('user.business_id');
-                $office_fence_required = auth()->check()
-                    && ! auth()->user()->can('essentials.crud_all_attendance')
-                    && ! $module_util->is_admin(auth()->user(), $business_id);
+                $office_fence_required = true;
 
                 $view->with(compact('ip_address', 'is_location_required', 'office_fence_required'));
             });

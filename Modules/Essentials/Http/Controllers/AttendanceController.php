@@ -156,14 +156,15 @@ class AttendanceController extends Controller
                                 ->whereNull('clock_out_time')
                                 ->first();
         $employees = [];
-        if ($can_see_all) {
+        $can_enter = $this->canManageAllAttendance();
+        if ($can_see_all || $can_enter) {
             $employees = User::forDropdown($business_id, false);
         }
 
         $days = $this->moduleUtil->getDays();
 
         return view('essentials::attendance.index')
-            ->with(compact('is_employee_allowed', 'clock_in', 'employees', 'days'));
+            ->with(compact('is_employee_allowed', 'clock_in', 'employees', 'days', 'can_enter'));
     }
 
     /**
@@ -173,6 +174,7 @@ class AttendanceController extends Controller
      */
     public function create()
     {
+        $this->attendanceManagersOnly();
         $business_id = request()->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -193,6 +195,7 @@ class AttendanceController extends Controller
      */
     public function store(Request $request)
     {
+        $this->attendanceManagersOnly();
         $business_id = $request->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -250,6 +253,7 @@ class AttendanceController extends Controller
      */
     public function edit($id)
     {
+        $this->attendanceManagersOnly();
         $business_id = request()->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -272,6 +276,7 @@ class AttendanceController extends Controller
      */
     public function update(Request $request, $id)
     {
+        $this->attendanceManagersOnly();
         $business_id = $request->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -309,6 +314,7 @@ class AttendanceController extends Controller
      */
     public function destroy($id)
     {
+        $this->attendanceManagersOnly();
         $business_id = request()->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -490,6 +496,7 @@ class AttendanceController extends Controller
      */
     public function getAttendanceByShift()
     {
+        $this->attendanceManagersOnly();
         $business_id = request()->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -540,6 +547,7 @@ class AttendanceController extends Controller
      */
     public function getAttendanceByDate()
     {
+        $this->attendanceManagersOnly();
         $business_id = request()->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -586,6 +594,7 @@ class AttendanceController extends Controller
      */
     public function importAttendance(Request $request)
     {
+        $this->attendanceManagersOnly();
         $business_id = request()->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -702,6 +711,7 @@ class AttendanceController extends Controller
      */
     public function getAttendanceRow($user_id)
     {
+        $this->attendanceManagersOnly();
         $business_id = request()->session()->get('user.business_id');
         $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
 
@@ -922,6 +932,14 @@ class AttendanceController extends Controller
             || $this->moduleUtil->is_admin(auth()->user(), $business_id);
     }
 
+    /** Attendance decides the salary, so only admins and attendance managers may enter or change it. */
+    private function attendanceManagersOnly()
+    {
+        if (! $this->canManageAllAttendance()) {
+            abort(403, 'Unauthorized action.');
+        }
+    }
+
     private function canMarkUser($user_id)
     {
         if ($this->canManageAllAttendance()) {
@@ -932,15 +950,11 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Employees marking themselves must be within 100m of Print Works.lk.
-     * Admin and HR marking someone else are not limited.
+     * Everybody marking their own attendance, whatever the role, must be within 100m of Print Works.lk.
+     * Admin and HR marking someone else are not limited (the callers skip this check).
      */
     private function officeFenceError(Request $request)
     {
-        if ($this->canManageAllAttendance()) {
-            return null;
-        }
-
         $lat = $request->input('latitude');
         $lng = $request->input('longitude');
         if (! is_numeric($lat) || ! is_numeric($lng)) {

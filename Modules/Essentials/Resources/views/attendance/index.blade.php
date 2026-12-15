@@ -18,6 +18,44 @@
         </div>
     </div>
 
+    @if(!empty($can_enter))
+    <div class="modal fade" id="manual_attendance_modal" tabindex="-1" role="dialog" aria-labelledby="manual_attendance_title">
+        <div class="modal-dialog" role="document">
+            <form class="modal-content" id="manual_attendance_form">
+                <div class="modal-header">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span>&times;</span></button>
+                    <h4 class="modal-title" id="manual_attendance_title">Manual attendance</h4>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="ma_employee">Employee</label>
+                        {!! Form::select('employee_id', $employees, null, ['class' => 'form-control', 'id' => 'ma_employee', 'style' => 'width:100%', 'required', 'placeholder' => __('messages.please_select')]); !!}
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-4 form-group">
+                            <label for="ma_date">Date</label>
+                            <input type="date" class="form-control" name="date" id="ma_date" max="{{ date('Y-m-d') }}" data-today="{{ date('Y-m-d') }}" required>
+                        </div>
+                        <div class="col-sm-4 form-group">
+                            <label for="ma_in">In time</label>
+                            <input type="time" class="form-control" name="in" id="ma_in">
+                        </div>
+                        <div class="col-sm-4 form-group">
+                            <label for="ma_out">Out time</label>
+                            <input type="time" class="form-control" name="out" id="ma_out">
+                        </div>
+                    </div>
+                    <p class="help-block">If the employee is still working today, leave the out time empty. If this day is already marked, a time left empty stays as it was.</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="ma_save">Save attendance</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    @endif
+
     <div class="modal fade" id="end_day_modal" tabindex="-1" role="dialog">
         <div class="modal-dialog" role="document">
             <div class="modal-content">
@@ -279,7 +317,9 @@
                         btn.prop('disabled', false);
                     });
                 }
-                var requireLocation = String($('#today_location_rule').data('require')) === '1';
+                // Own attendance always needs the location; admin and HR marking others do not.
+                var requireLocation = String($('#today_location_rule').data('require')) === '1'
+                    || String(userId) === '{{ auth()->user()->id }}';
                 if (!requireLocation) {
                     send({});
                     return;
@@ -309,6 +349,35 @@
                 var btn = $(this);
                 btn.prop('disabled', true);
                 postTodayMark("{{ url('hrm/attendance/today-out') }}", btn.data('user'), btn);
+            });
+            $(document).on('click', '.manual-attendance', function () {
+                var btn = $(this);
+                $('#ma_employee').val(String(btn.data('user') || ''));
+                $('#ma_date').val($('#ma_date').attr('data-today'));
+                $('#ma_in').val(btn.attr('data-in') || '');
+                $('#ma_out').val(btn.attr('data-out') || '');
+                $('#manual_attendance_modal').modal('show');
+            });
+            $('#manual_attendance_modal').on('shown.bs.modal', function () {
+                $('#ma_employee').select2({ dropdownParent: $('#manual_attendance_modal') });
+            });
+            $('#manual_attendance_form').on('submit', function (e) {
+                e.preventDefault();
+                var save = $('#ma_save').prop('disabled', true);
+                $.post("{{ url('hrm/attendance-sheet/one-day') }}", $(this).serialize() + '&_token={{ csrf_token() }}', function (result) {
+                    save.prop('disabled', false);
+                    if (!result.success) {
+                        toastr.error(result.msg);
+                        return;
+                    }
+                    toastr.success(result.msg);
+                    $('#manual_attendance_modal').modal('hide');
+                    loadTodayBoard();
+                    attendance_table.ajax.reload();
+                }).fail(function () {
+                    save.prop('disabled', false);
+                    toastr.error('Could not save attendance.');
+                });
             });
             $(document).on('click', '#end_day_btn', function () {
                 if (!confirm('Finish today for everyone still working?')) { return; }

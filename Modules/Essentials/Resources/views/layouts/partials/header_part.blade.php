@@ -1,49 +1,9 @@
-@if($__is_essentials_enabled && $is_employee_allowed)
-	<button 
-		type="button" 
-		class="btn bg-blue btn-flat 
-		pull-left m-8 btn-sm mt-10 
-		clock_in_btn
-		@if(!empty($clock_in))
-	    	hide
-	    @endif
-		"
-	    data-type="clock_in"
-	    data-toggle="tooltip"
-	    data-placement="bottom"
-	    title="@lang('essentials::lang.clock_in')" 
-	    >
-	    <i class="fas fa-arrow-circle-down"></i>
-	</button>
-
-	<button 
-		type="button" 
-		class="btn bg-yellow btn-flat pull-left m-8 
-		 btn-sm mt-10 clock_out_btn
-		@if(empty($clock_in))
-	    	hide
-	    @endif
-		" 	
-	    data-type="clock_out"
-	    data-toggle="tooltip"
-	    data-placement="bottom"
-	    data-html="true"
-	    title="@lang('essentials::lang.clock_out') @if(!empty($clock_in))
-                    <br>
-                    <small>
-                    	<b>@lang('essentials::lang.clocked_in_at'):</b> {{@format_datetime($clock_in->clock_in_time)}}
-                    </small>
-                    <br>
-                    <small><b>@lang('essentials::lang.shift'):</b> {{ucfirst($clock_in->shift_name)}}</small>
-                    @if(!empty($clock_in->start_time) && !empty($clock_in->end_time))
-                    	<br>
-                    	<small>
-                    		<b>@lang('restaurant.start_time'):</b> {{@format_time($clock_in->start_time)}}<br>
-                    		<b>@lang('restaurant.end_time'):</b> {{@format_time($clock_in->end_time)}}
-                    	</small>
-                    @endif
-                @endif" 
-	    >
-	    <i class="fas fa-hourglass-half fa-spin"></i>
+{{-- Own attendance: every staff login, on every page except POS. Works only within 100m of the office. --}}
+@if($__is_essentials_enabled && in_array($my_attendance ?? null, ['absent', 'in'], true))
+	<button type="button" id="my_attendance_btn"
+		class="btn btn-sm m-8 mt-10 {{ $my_attendance === 'in' ? 'btn-warning' : 'btn-success' }}"
+		data-url="{{ url($my_attendance === 'in' ? 'hrm/attendance/today-out' : 'hrm/attendance/today-arrive') }}"
+		data-user="{{ auth()->user()->id }}">
+		<i class="fas fa-map-marker-alt"></i> {{ $my_attendance === 'in' ? 'Out' : 'Attend mark' }}
 	</button>
 @endif
