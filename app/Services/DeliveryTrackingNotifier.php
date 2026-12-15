@@ -39,7 +39,8 @@ class DeliveryTrackingNotifier
             $parcel->load('transaction');
         }
 
-        $brand = trim((string) (config('app.name') ?: 'PrintWorks'));
+        $brandKey = $parcel->brandKey();
+        $brand = DeliverySettings::BRANDS[$brandKey];
         $courier = DeliveryParcel::COURIER_NAME;
         $name = trim((string) ($parcel->recipient_name ?: 'Customer'));
         $status = trim((string) ($parcel->current_status ?: 'Pending'));
@@ -50,7 +51,7 @@ class DeliveryTrackingNotifier
         $description = trim((string) ($parcel->parcel_description ?: ''));
         $weight = trim((string) ($parcel->parcel_weight ?: '—'));
         $codAmount = number_format((float) $parcel->amount, 2);
-        $deliveryFee = number_format((float) (optional($parcel->transaction)->shipping_charges ?? 0), 2);
+        $deliveryFee = number_format((float) (optional($parcel->transaction)->shipping_charges ?: $parcel->customer_charge), 2);
         $trackUrl = $parcel->trackingUrl();
 
         if ($kind === 'created') {
@@ -70,7 +71,7 @@ class DeliveryTrackingNotifier
             "*Order / Invoice:* {$orderNo}",
             "*Status:* {$status}",
             "*Delivery Fee:* LKR {$deliveryFee}",
-            "*COD / Parcel Value:* LKR {$codAmount}",
+            "*Cash to pay on delivery:* LKR {$codAmount}",
             "*Weight:* {$weight}",
             "*City:* {$city}",
         ];
@@ -92,7 +93,7 @@ class DeliveryTrackingNotifier
 
         $message = implode("\n", $lines);
 
-        $sent = $this->whatsapp->send($phone, $message);
+        $sent = $this->whatsapp->send($phone, $message, [], $brandKey);
         if (! $sent) {
             Log::warning('DeliveryTrackNotify: WhatsApp send failed', [
                 'parcel_id' => $parcel->id,

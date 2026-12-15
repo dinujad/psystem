@@ -1,120 +1,121 @@
 @extends('layouts.app')
 @section('title', 'Delivery '.$parcel->waybill_no)
 
+@php
+    $brand = $parcel->brandKey();
+    $sent = $parcel->isSynced();
+    $history = array_reverse(is_array($parcel->status_history) ? $parcel->status_history : []);
+    $payers = ['customer' => 'Customer', 'us' => 'We pay', 'included' => 'Customer, already in the invoice'];
+@endphp
+
 @section('css')
-<style>
-.dlv-page { padding: 0 20px 60px; max-width: 900px; }
-.dlv-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 20px 0 18px; }
-.dlv-title { font-size: 20px; font-weight: 800; color: #1e1b4b; }
-.dlv-btn { background: #7c5cfc; color: #fff; border: none; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; }
-.dlv-btn:hover { color: #fff; text-decoration: none; }
-.dlv-btn.outline { background: #fff; color: #7c5cfc; border: 1.5px solid #7c5cfc; }
-.dlv-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 20px; margin-bottom: 16px; }
-.dlv-card h3 { font-size: 14px; font-weight: 800; color: #374151; margin: 0 0 14px; text-transform: uppercase; letter-spacing: .04em; }
-.dlv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-@media (max-width: 720px) { .dlv-grid { grid-template-columns: 1fr; } }
-.dlv-item label { display: block; font-size: 11px; font-weight: 700; color: #9ca3af; text-transform: uppercase; margin-bottom: 4px; }
-.dlv-item div { font-size: 14px; color: #111827; font-weight: 600; }
-.dlv-status { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 700; }
-.dlv-status.pending { background: #fef3c7; color: #92400e; }
-.dlv-status.transit { background: #dbeafe; color: #1d4ed8; }
-.dlv-status.delivered { background: #dcfce7; color: #15803d; }
-.dlv-status.failed { background: #fee2e2; color: #b91c1c; }
-.dlv-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; overflow: auto; white-space: pre-wrap; }
-.dlv-hook { font-size: 12px; color: #6b7280; word-break: break-all; }
-</style>
+@include('delivery._styles')
 @endsection
 
 @section('content')
-@php $badge = \App\DeliveryParcel::statusBadgeClass($parcel->current_status); @endphp
-<div class="dlv-page">
+<div class="dlv">
     <div class="dlv-head">
         <div>
-            <div class="dlv-title">Waybill {{ $parcel->waybill_no ?: '—' }}</div>
+            <h1>{{ $parcel->waybill_no ? 'Waybill '.$parcel->waybill_no : 'Parcel without a waybill' }}</h1>
+            <div style="display:flex;gap:6px;margin-top:8px;">
+                <span class="dlv-tag {{ $parcel->state }}">{{ $parcel->current_status ?: 'Pending' }}</span>
+                <span class="dlv-tag {{ $brand }}">{{ \App\Services\DeliverySettings::BRANDS[$brand] }}</span>
+            </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a href="{{ route('delivery.packing_slip', $parcel->id) }}" class="dlv-btn" target="_blank" rel="noopener">Print packing slip</a>
-            <a href="{{ route('delivery.index') }}" class="dlv-btn outline">← List</a>
-            <a href="{{ route('delivery.create') }}" class="dlv-btn">+ New</a>
+        <div class="dlv-actions">
+            <a href="{{ route('delivery.index') }}" class="dlv-btn">All deliveries</a>
+            @if($sent)
+                <a href="{{ route('delivery.packing_slip', $parcel->id) }}" class="dlv-btn main" target="_blank"><i class="fa fa-print"></i> Packing slip</a>
+            @else
+                <a href="{{ route('delivery.create', ['retry' => $parcel->id]) }}" class="dlv-btn main">Fix and send again</a>
+            @endif
         </div>
     </div>
 
-    <div class="dlv-card">
-        <h3>Customer Live Tracking</h3>
-        <p class="dlv-hook">Share this link with the customer (also sent on WhatsApp when delivery is created / status changes):</p>
-        <div class="dlv-mono" id="dlv-track-url">{{ $parcel->trackingUrl() }}</div>
-        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="dlv-btn" href="{{ $parcel->trackingUrl() }}" target="_blank" rel="noopener">Open tracking page</a>
-            <button type="button" class="dlv-btn outline" onclick="navigator.clipboard.writeText(document.getElementById('dlv-track-url').innerText);this.textContent='Copied!';">Copy link</button>
+    @if(! $sent)
+        <div class="dlv-note bad">
+            Fardar did not accept this parcel.
+            @if($parcel->api_status_code)
+                Reason: <strong>{{ $fardar->statusMessage((int) $parcel->api_status_code, $parcel->waybill_mode === 'existing') }}</strong>.
+            @else
+                There was no reply. Check the Fardar website first, in case the parcel was created there.
+            @endif
         </div>
-        <div class="dlv-grid" style="margin-top:16px;">
-            <div class="dlv-item">
-                <label>Courier</label>
-                <div>{{ \App\DeliveryParcel::COURIER_NAME }}</div>
-            </div>
-            <div class="dlv-item">
-                <label>Current Status</label>
-                <div><span class="dlv-status {{ $badge }}">{{ $parcel->current_status ?: 'pending' }}</span></div>
-            </div>
-        </div>
-    </div>
+    @endif
 
-    <div class="dlv-card">
-        <h3>Tracking</h3>
-        <div class="dlv-grid">
-            <div class="dlv-item">
-                <label>Current Status</label>
-                <div>
-                    <span class="dlv-status {{ $badge }}">{{ $parcel->current_status ?: 'pending' }}</span>
+    <div class="dlv-grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start;">
+        <div class="dlv-card">
+            <h2>Receiver</h2>
+            <table class="dlv-facts">
+                <tr><td>Name</td><td>{{ $parcel->recipient_name }}</td></tr>
+                <tr><td>Phone</td><td>{{ implode(' / ', array_filter([$parcel->recipient_contact_1, $parcel->recipient_contact_2])) }}</td></tr>
+                <tr><td>Address</td><td>{{ $parcel->recipient_address }}</td></tr>
+                <tr><td>City</td><td>{{ $parcel->recipient_city }}</td></tr>
+                <tr><td>Area</td><td>{{ \App\Services\DeliverySettings::ZONES[$parcel->zone] ?? '—' }}</td></tr>
+            </table>
+        </div>
+
+        <div class="dlv-card">
+            <h2>Cost and collection</h2>
+            <table class="dlv-facts">
+                <tr><td>Cash to collect</td><td>Rs. {{ number_format((float) $parcel->amount, 2) }}</td></tr>
+                @if($parcel->fardarCost() !== null)
+                    <tr><td>Who pays delivery</td><td>{{ $payers[$parcel->charge_payer] ?? '—' }}</td></tr>
+                    <tr><td>Delivery charge to customer</td><td>Rs. {{ number_format((float) $parcel->customer_charge, 2) }}</td></tr>
+                    <tr><td>Courier fee ({{ $parcel->billed_weight }} kg)</td><td>Rs. {{ number_format((float) $parcel->courier_fee, 2) }}</td></tr>
+                    <tr><td>COD commission</td><td>Rs. {{ number_format((float) $parcel->cod_commission, 2) }}</td></tr>
+                    <tr class="sum"><td>Fardar charges us</td><td>Rs. {{ number_format($parcel->fardarCost(), 2) }}</td></tr>
+                @endif
+            </table>
+        </div>
+
+        <div class="dlv-card">
+            <h2>Parcel</h2>
+            <table class="dlv-facts">
+                <tr>
+                    <td>Invoice</td>
+                    <td>
+                        @if($parcel->transaction)
+                            <a href="{{ action([\App\Http\Controllers\SellController::class, 'show'], [$parcel->transaction_id]) }}">{{ $parcel->transaction->invoice_no }}</a>
+                        @else
+                            —
+                        @endif
+                    </td>
+                </tr>
+                <tr><td>Order number at Fardar</td><td>{{ $parcel->order_id ?: '—' }}</td></tr>
+                <tr><td>What is inside</td><td>{{ $parcel->parcel_description }}</td></tr>
+                <tr><td>Weight</td><td>{{ $parcel->parcel_weight }} kg</td></tr>
+                @if((float) $parcel->length_cm > 0)
+                    <tr><td>Box size</td><td>{{ (float) $parcel->length_cm }} × {{ (float) $parcel->width_cm }} × {{ (float) $parcel->height_cm }} cm</td></tr>
+                @endif
+                <tr><td>Type</td><td>{{ $parcel->exchange ? 'Exchange' : 'Normal' }}</td></tr>
+                <tr><td>Sent by</td><td>{{ optional($parcel->creator)->user_full_name ?: '—' }}, {{ optional($parcel->created_at)->format('d M Y H:i') }}</td></tr>
+            </table>
+        </div>
+
+        <div class="dlv-card">
+            <h2>Tracking</h2>
+            <table class="dlv-facts">
+                @forelse($history as $row)
+                    <tr><td>{{ date('d M Y H:i', strtotime($row['at'] ?? 'now')) }}</td><td>{{ $row['status'] ?? '' }}</td></tr>
+                @empty
+                    <tr><td>No updates yet</td><td></td></tr>
+                @endforelse
+            </table>
+            @if($sent)
+                <div class="dlv-actions" style="margin-top:14px;">
+                    <a class="dlv-btn" href="{{ $parcel->trackingUrl() }}" target="_blank" rel="noopener">Open tracking page</a>
+                    <button type="button" class="dlv-btn" data-url="{{ $parcel->trackingUrl() }}" onclick="var b=this;navigator.clipboard.writeText(b.dataset.url).then(function(){b.textContent='Link copied';});">Copy link for customer</button>
                 </div>
-            </div>
-            <div class="dlv-item">
-                <label>Last Update</label>
-                <div>{{ optional($parcel->last_update_time)->format('Y-m-d H:i:s') ?: '—' }}</div>
-            </div>
-            <div class="dlv-item">
-                <label>API Status</label>
-                <div>
-                    {{ $parcel->api_status_code ?: '—' }}
-                    @if($parcel->api_status_code)
-                        — {{ $fardar->statusMessage((int) $parcel->api_status_code, $parcel->waybill_mode === 'existing') }}
-                    @endif
-                </div>
-            </div>
-            <div class="dlv-item">
-                <label>Mode</label>
-                <div>{{ strtoupper($parcel->waybill_mode) }}</div>
-            </div>
+            @endif
         </div>
-    </div>
-
-    <div class="dlv-card">
-        <h3>Recipient &amp; Parcel</h3>
-        <div class="dlv-grid">
-            <div class="dlv-item"><label>Order ID</label><div>{{ $parcel->order_id ?: '—' }}</div></div>
-            <div class="dlv-item"><label>Sale</label><div>{{ $parcel->transaction_id ? '#'.$parcel->transaction_id.' ('.(optional($parcel->transaction)->invoice_no ?: '—').')' : '—' }}</div></div>
-            <div class="dlv-item"><label>Name</label><div>{{ $parcel->recipient_name }}</div></div>
-            <div class="dlv-item"><label>Phone</label><div>{{ $parcel->recipient_contact_1 }} @if($parcel->recipient_contact_2) / {{ $parcel->recipient_contact_2 }} @endif</div></div>
-            <div class="dlv-item"><label>City</label><div>{{ $parcel->recipient_city }}</div></div>
-            <div class="dlv-item"><label>Amount</label><div>{{ number_format((float) $parcel->amount, 2) }}</div></div>
-            <div class="dlv-item"><label>Weight</label><div>{{ $parcel->parcel_weight }}</div></div>
-            <div class="dlv-item"><label>Exchange</label><div>{{ $parcel->exchange ? 'Yes' : 'No' }}</div></div>
-            <div class="dlv-item" style="grid-column:1/-1;"><label>Address</label><div>{{ $parcel->recipient_address }}</div></div>
-            <div class="dlv-item" style="grid-column:1/-1;"><label>Description</label><div>{{ $parcel->parcel_description }}</div></div>
-        </div>
-    </div>
-
-    <div class="dlv-card">
-        <h3>Reverse API Endpoint (for Fardar)</h3>
-        <p class="dlv-hook">Set this URL in Fardar Reverse API settings so status updates sync automatically:</p>
-        <div class="dlv-mono">{{ url('/delivery/webhook/status') }}</div>
     </div>
 
     @if(! empty($parcel->api_response))
-        <div class="dlv-card">
-            <h3>API Response</h3>
-            <div class="dlv-mono">{{ json_encode($parcel->api_response, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</div>
-        </div>
+        <details>
+            <summary class="dlv-muted" style="cursor:pointer;">Fardar reply (for support)</summary>
+            <pre style="margin-top:8px;font-size:12px;white-space:pre-wrap;">{{ json_encode($parcel->api_response, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
+        </details>
     @endif
 </div>
 @endsection

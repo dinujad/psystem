@@ -219,19 +219,11 @@
     $mode = $mode ?? 'home';
     $search = $search ?? '';
     $error = $error ?? null;
-    $letterheadCandidates = [
-        public_path('images/footer.png'),
-        public_path('images/printworks_logo.png'),
-        public_path('images/logo.png'),
-    ];
-    $letterheadUrl = null;
-    foreach ($letterheadCandidates as $letterhead) {
-        if (file_exists($letterhead)) {
-            $mime = mime_content_type($letterhead) ?: 'image/png';
-            $letterheadUrl = 'data:'.$mime.';base64,'.base64_encode(file_get_contents($letterhead));
-            break;
-        }
-    }
+    // Waybill and order numbers are easy to guess, so only the private link shows personal details.
+    $private = $private ?? false;
+    $brandKey = ! empty($parcel) ? $parcel->brandKey() : 'printworks';
+    $brandName = \App\Services\DeliverySettings::BRANDS[$brandKey];
+    $letterheadUrl = \App\Services\DeliverySettings::logo($brandKey);
     $badge = ! empty($parcel) ? \App\DeliveryParcel::statusBadgeClass($parcel->current_status) : 'pending';
     $history = collect(optional($parcel)->status_history ?? [])->reverse()->values();
     if (! empty($parcel) && $history->isEmpty() && $parcel->current_status) {
@@ -249,15 +241,15 @@
 
     <div class="letterhead">
         @if($letterheadUrl)
-            <img src="{{ $letterheadUrl }}" alt="{{ config('app.name', 'PrintWorks') }}">
+            <img src="{{ $letterheadUrl }}" alt="{{ $brandName }}" style="max-height:110px;width:auto;max-width:100%;">
         @else
-            <strong style="font-size:18px;">{{ config('app.name', 'PrintWorks') }}</strong>
+            <strong style="font-size:18px;">{{ $brandName }}</strong>
         @endif
     </div>
 
     <div class="hero">
         <h1>Order Tracking Portal</h1>
-        <p>Live courier status for your PrintWorks / Attract shipment — no login required.</p>
+        <p>Live courier status for your {{ $brandName }} order. No login needed.</p>
     </div>
 
     <div class="card">
@@ -294,18 +286,20 @@
                     <label>Order / Invoice</label>
                     <div>{{ optional($parcel->transaction)->invoice_no ?: ($parcel->order_id ?: '—') }}</div>
                 </div>
+                @if($private)
                 <div>
                     <label>Delivery Fee</label>
                     <div>LKR {{ number_format((float) (optional($parcel->transaction)->shipping_charges ?? 0), 2) }}</div>
                 </div>
                 <div>
-                    <label>COD / Parcel Value</label>
+                    <label>Cash to pay on delivery</label>
                     <div>LKR {{ number_format((float) $parcel->amount, 2) }}</div>
                 </div>
                 <div>
                     <label>Recipient</label>
                     <div>{{ $parcel->recipient_name }}</div>
                 </div>
+                @endif
                 <div>
                     <label>City</label>
                     <div>{{ $parcel->recipient_city }}</div>
@@ -318,13 +312,13 @@
                     <label>Last update</label>
                     <div>{{ optional($parcel->last_update_time)->format('Y-m-d H:i') ?: optional($parcel->updated_at)->format('Y-m-d H:i') }}</div>
                 </div>
-                @if(! empty($parcel->recipient_address))
+                @if($private && ! empty($parcel->recipient_address))
                 <div style="grid-column:1/-1;">
                     <label>Address</label>
                     <div style="font-weight:600;">{{ $parcel->recipient_address }}</div>
                 </div>
                 @endif
-                @if(! empty($parcel->parcel_description))
+                @if($private && ! empty($parcel->parcel_description))
                 <div style="grid-column:1/-1;">
                     <label>Item</label>
                     <div style="font-weight:600;">{{ $parcel->parcel_description }}</div>

@@ -716,6 +716,9 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::post('/team/head', [\App\Http\Controllers\ProductionController::class, 'setTeamHead'])->name('team.head');
         Route::delete('/team/{assignment}', [\App\Http\Controllers\ProductionController::class, 'removeTeamMember'])->name('team.remove');
         Route::get('/create', [\App\Http\Controllers\ProductionController::class, 'create'])->name('create');
+        Route::get('/quote', [\App\Http\Controllers\DeliveryController::class, 'quote'])->name('quote');
+        Route::get('/settings', [\App\Http\Controllers\DeliveryController::class, 'settings'])->name('settings');
+        Route::post('/settings', [\App\Http\Controllers\DeliveryController::class, 'saveSettings'])->name('settings.save');
         Route::get('/start-job', [\App\Http\Controllers\ProductionController::class, 'startJobForm'])->name('start-job');
         Route::post('/start-job', [\App\Http\Controllers\ProductionController::class, 'startJobStore'])->name('start-job.store');
         Route::get('/start-job/whatsapp-search', [\App\Http\Controllers\ProductionController::class, 'searchWhatsappChats'])->name('start-job.whatsapp-search');

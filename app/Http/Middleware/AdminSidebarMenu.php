@@ -292,6 +292,9 @@ class AdminSidebarMenu
                 $menu->dropdown('Delivery', function ($sub) {
                     $sub->url(route('delivery.index'), 'Order List', ['icon' => '', 'active' => request()->segment(1) == 'delivery' && ! request()->segment(2)]);
                     $sub->url(route('delivery.create'), 'New Pickup Request', ['icon' => '', 'active' => request()->segment(1) == 'delivery' && request()->segment(2) == 'create']);
+                    if (auth()->user()->can('business_settings.access')) {
+                        $sub->url(route('delivery.settings'), 'Delivery Settings', ['icon' => '', 'active' => request()->segment(1) == 'delivery' && request()->segment(2) == 'settings']);
+                    }
                 }, ['icon' => $deliveryIcon, 'active' => $deliveryActive])->order(20);
             }
 

@@ -2,15 +2,20 @@
 
 namespace App\Http\Controllers;
 
-use App\Business;
-use App\BusinessLocation;
 use App\Contact;
 use App\DeliveryParcel;
+use App\Events\SellCreatedOrModified;
+use App\Services\DeliverySettings;
 use App\Services\DeliveryTrackingNotifier;
 use App\Services\FardarDeliveryService;
+use App\Services\FardarRates;
 use App\Transaction;
+use App\Utils\TransactionUtil;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 
 class DeliveryController extends Controller
 {
@@ -36,85 +41,47 @@ class DeliveryController extends Controller
     {
         $this->checkAccess();
 
-        $businessId = session('user.business_id');
+        $businessId = (int) session('user.business_id');
         $search = trim((string) $request->get('q', ''));
-        $status = $request->get('status', 'all');
+        $states = ['pending', 'transit', 'delivered', 'failed'];
+        $status = in_array($request->get('status'), $states, true) ? $request->get('status') : 'all';
 
-        $query = DeliveryParcel::with(['transaction', 'creator'])
+        $parcels = DeliveryParcel::with('transaction')
             ->where('business_id', $businessId)
-            ->orderByDesc('id');
-
-        if ($search !== '') {
-            $query->where(function ($q) use ($search) {
-                $q->where('waybill_no', 'like', "%{$search}%")
-                    ->orWhere('order_id', 'like', "%{$search}%")
-                    ->orWhere('recipient_name', 'like', "%{$search}%")
-                    ->orWhere('recipient_contact_1', 'like', "%{$search}%")
-                    ->orWhere('recipient_city', 'like', "%{$search}%");
-            });
-        }
-
-        if ($status === 'pending') {
-            $query->where(function ($q) {
-                $q->whereNull('current_status')
-                    ->orWhere('current_status', '')
-                    ->orWhere('current_status', 'pending');
-            });
-        } elseif ($status === 'delivered') {
-            $query->where('current_status', 'like', '%deliver%');
-        } elseif ($status === 'transit') {
-            $query->whereNotNull('current_status')
-                ->where('current_status', '!=', '')
-                ->where('current_status', '!=', 'pending')
-                ->where('current_status', 'not like', '%deliver%')
-                ->where('current_status', 'not like', '%cancel%')
-                ->where('current_status', 'not like', '%return%');
-        } elseif ($status === 'failed') {
-            $query->where(function ($q) {
-                $q->where('current_status', 'like', '%cancel%')
-                    ->orWhere('current_status', 'like', '%return%')
-                    ->orWhere('current_status', 'like', '%fail%')
-                    ->orWhere(function ($q2) {
-                        $q2->whereNotNull('api_status_code')
-                            ->where('api_status_code', '!=', 200);
+            ->when($status !== 'all', function ($q) use ($status) {
+                $q->where('state', $status);
+            })
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($q) use ($search) {
+                    foreach (['waybill_no', 'order_id', 'recipient_name', 'recipient_contact_1', 'recipient_city'] as $column) {
+                        $q->orWhere($column, 'like', "%{$search}%");
+                    }
+                    $q->orWhereHas('transaction', function ($t) use ($search) {
+                        $t->where('invoice_no', 'like', "%{$search}%");
                     });
-            });
-        }
+                });
+            })
+            ->orderByDesc('id')
+            ->paginate(25)
+            ->appends($request->query());
 
-        $parcels = $query->paginate(25)->appends($request->query());
+        $counts = DeliveryParcel::where('business_id', $businessId)
+            ->groupBy('state')->selectRaw('state, COUNT(*) as total')->pluck('total', 'state')->all();
+        $counts['all'] = array_sum($counts);
 
-        $base = DeliveryParcel::where('business_id', $businessId);
-        $statusCounts = [
-            'all' => (clone $base)->count(),
-            'pending' => (clone $base)->where(function ($q) {
-                $q->whereNull('current_status')
-                    ->orWhere('current_status', '')
-                    ->orWhere('current_status', 'pending');
-            })->count(),
-            'transit' => (clone $base)->whereNotNull('current_status')
-                ->where('current_status', '!=', '')
-                ->where('current_status', '!=', 'pending')
-                ->where('current_status', 'not like', '%deliver%')
-                ->where('current_status', 'not like', '%cancel%')
-                ->where('current_status', 'not like', '%return%')
-                ->count(),
-            'delivered' => (clone $base)->where('current_status', 'like', '%deliver%')->count(),
-            'failed' => (clone $base)->where(function ($q) {
-                $q->where('current_status', 'like', '%cancel%')
-                    ->orWhere('current_status', 'like', '%return%')
-                    ->orWhere('current_status', 'like', '%fail%')
-                    ->orWhere(function ($q2) {
-                        $q2->whereNotNull('api_status_code')
-                            ->where('api_status_code', '!=', 200);
-                    });
-            })->count(),
-        ];
+        // To check against Fardar's monthly bill.
+        $month = DeliveryParcel::where('business_id', $businessId)
+            ->where('api_status_code', 200)
+            ->where('created_at', '>=', now()->startOfMonth())
+            ->selectRaw('COUNT(*) as parcels, COALESCE(SUM(COALESCE(courier_fee, 0) + COALESCE(cod_commission, 0)), 0) as cost')
+            ->first();
 
         return view('delivery.index', [
             'parcels' => $parcels,
             'search' => $search,
             'status' => $status,
-            'statusCounts' => $statusCounts,
+            'counts' => $counts,
+            'month' => $month,
             'fardarConfigured' => $this->fardar->isConfigured(),
         ]);
     }
@@ -123,76 +90,103 @@ class DeliveryController extends Controller
     {
         $this->checkAccess();
 
-        $businessId = session('user.business_id');
+        $businessId = (int) session('user.business_id');
+        $settings = DeliverySettings::get($businessId);
         $transaction = null;
-        $defaults = [
-            'waybill_mode' => 'new',
-            'waybill_id' => '',
-            'order_id' => '',
-            'parcel_weight' => '1',
-            'parcel_description' => 'PrintWorks order',
-            'recipient_name' => '',
-            'recipient_contact_1' => '',
-            'recipient_contact_2' => '',
-            'recipient_address' => '',
-            'recipient_city' => '',
-            'amount' => '0',
-            'exchange' => '0',
-            'transaction_id' => null,
+        $retry = null;
+        $form = [
+            'waybill_mode' => 'new', 'waybill_id' => '', 'order_id' => '', 'brand' => 'printworks',
+            'weight' => '1', 'length' => '', 'width' => '', 'height' => '',
+            'parcel_description' => '', 'recipient_name' => '', 'recipient_contact_1' => '', 'recipient_contact_2' => '',
+            'recipient_address' => '', 'recipient_city' => '', 'zone' => '',
+            'charge_payer' => 'customer', 'exchange' => '0',
         ];
+        $transactionId = $request->get('transaction_id');
 
-        if ($request->filled('transaction_id')) {
-            $transaction = Transaction::with('contact')
-                ->where('business_id', $businessId)
-                ->where('type', 'sell')
-                ->findOrFail($request->transaction_id);
-
-            $contact = $transaction->contact;
-            $defaults['transaction_id'] = $transaction->id;
-            $defaults['order_id'] = preg_replace('/\D+/', '', (string) ($transaction->invoice_no ?: $transaction->id)) ?: (string) $transaction->id;
-            $defaults['amount'] = (string) ($transaction->final_total ?? 0);
-            $defaults['parcel_description'] = 'Invoice '.($transaction->invoice_no ?: $transaction->id);
-
-            if ($contact) {
-                $defaults['recipient_name'] = $contact->name
-                    ?: trim(($contact->supplier_business_name ?? '').' '.($contact->first_name ?? ''));
-                $defaults['recipient_contact_1'] = $contact->mobile ?: ($contact->landline ?? '');
-                $defaults['recipient_contact_2'] = $contact->alternate_number ?? '';
-                $defaults['recipient_city'] = $contact->city ?? '';
-                $defaults['recipient_address'] = $this->buildAddress($contact, $transaction);
-            } elseif (! empty($transaction->shipping_address)) {
-                $defaults['recipient_address'] = $transaction->shipping_address;
+        // A parcel Fardar refused: open it again with the same details.
+        if ($request->filled('retry')) {
+            $retry = DeliveryParcel::where('business_id', $businessId)->findOrFail($request->get('retry'));
+            if ($retry->isSynced()) {
+                return redirect()->route('delivery.show', $retry->id);
             }
+            $transactionId = $retry->transaction_id;
+        }
 
+        if ($transactionId) {
+            $transaction = $this->findSale($businessId, $transactionId);
+            $contact = $transaction->contact;
+            $form['order_id'] = preg_replace('/\D+/', '', (string) $transaction->invoice_no) ?: (string) $transaction->id;
+            $form['brand'] = DeliverySettings::brand($transaction->document_brand);
+            $form['parcel_description'] = 'Invoice '.($transaction->invoice_no ?: $transaction->id);
+            $form['recipient_address'] = $this->buildAddress($contact, $transaction);
+            if ($contact) {
+                $form['recipient_name'] = $contact->name ?: $contact->supplier_business_name;
+                $form['recipient_contact_1'] = $contact->mobile ?: $contact->landline;
+                $form['recipient_contact_2'] = $contact->alternate_number;
+                $form['recipient_city'] = DeliverySettings::cityName($settings, (string) $contact->city) ?? $contact->city;
+            }
             if (! empty($transaction->delivered_to)) {
-                $defaults['recipient_name'] = $transaction->delivered_to;
+                $form['recipient_name'] = $transaction->delivered_to;
             }
         }
 
-        $recentSales = Transaction::with('contact')
+        if ($retry) {
+            foreach (['waybill_mode', 'order_id', 'parcel_description', 'recipient_name', 'recipient_contact_1', 'recipient_contact_2',
+                'recipient_address', 'recipient_city', 'exchange'] as $field) {
+                $form[$field] = $retry->{$field};
+            }
+            $form = array_merge($form, array_filter([
+                'waybill_id' => $retry->waybill_no,
+                'brand' => $retry->brandKey(),
+                'zone' => $retry->zone,
+                'weight' => $retry->parcel_weight,
+                'length' => $retry->length_cm,
+                'width' => $retry->width_cm,
+                'height' => $retry->height_cm,
+                'charge_payer' => $retry->charge_payer,
+            ]));
+        }
+
+        $existingParcel = $transaction ? $this->activeParcel($businessId, (int) $transaction->id) : null;
+
+        $recentSales = $transaction ? collect() : Transaction::with('contact')
             ->where('business_id', $businessId)
             ->where('type', 'sell')
             ->where('status', 'final')
+            ->whereNotIn('id', DeliveryParcel::where('business_id', $businessId)
+                ->where('api_status_code', 200)->whereNotNull('transaction_id')->select('transaction_id'))
             ->orderByDesc('id')
-            ->limit(30)
-            ->get(['id', 'invoice_no', 'contact_id', 'final_total', 'transaction_date']);
-
-        $existingParcel = null;
-        if (! empty($defaults['transaction_id'])) {
-            $existingParcel = DeliveryParcel::where('business_id', $businessId)
-                ->where('transaction_id', $defaults['transaction_id'])
-                ->where('api_status_code', 200)
-                ->orderByDesc('id')
-                ->first();
-        }
+            ->limit(10)
+            ->get();
 
         return view('delivery.create', [
-            'defaults' => $defaults,
+            'form' => $form,
+            'settings' => $settings,
             'transaction' => $transaction,
+            'balanceDue' => $transaction ? $this->balanceDue($transaction) : 0,
+            'invoiceDelivery' => $transaction ? (float) $transaction->shipping_charges : 0,
+            'retry' => $retry,
             'recentSales' => $recentSales,
             'existingParcel' => $existingParcel,
             'fardarConfigured' => $this->fardar->isConfigured(),
         ]);
+    }
+
+    /** Delivery cost for the form. */
+    public function quote(Request $request)
+    {
+        $this->checkAccess();
+
+        $data = $request->validate([
+            'zone' => ['required', Rule::in(array_keys(DeliverySettings::ZONES))],
+            'weight' => 'required|numeric|min:0|max:1000',
+            'length' => 'nullable|numeric|min:0|max:1000',
+            'width' => 'nullable|numeric|min:0|max:1000',
+            'height' => 'nullable|numeric|min:0|max:1000',
+            'cod' => 'nullable|numeric|min:0',
+        ]);
+
+        return response()->json($this->makeQuote((int) session('user.business_id'), $data, (float) ($data['cod'] ?? 0)));
     }
 
     public function store(Request $request)
@@ -201,165 +195,306 @@ class DeliveryController extends Controller
 
         $data = $request->validate([
             'waybill_mode' => 'required|in:new,existing',
-            'waybill_id' => 'nullable|string|max:50',
+            'waybill_id' => 'nullable|required_if:waybill_mode,existing|string|max:50',
             'transaction_id' => 'nullable|integer',
+            'retry_id' => 'nullable|integer',
             'order_id' => 'nullable|string|max:100',
-            'parcel_weight' => 'required|string|max:50',
+            'brand' => ['required', Rule::in(array_keys(DeliverySettings::BRANDS))],
+            'weight' => 'required|numeric|min:0.01|max:1000',
+            'length' => 'nullable|numeric|min:0|max:1000',
+            'width' => 'nullable|numeric|min:0|max:1000',
+            'height' => 'nullable|numeric|min:0|max:1000',
             'parcel_description' => 'required|string|max:1000',
             'recipient_name' => 'required|string|max:191',
             'recipient_contact_1' => 'required|string|max:30',
             'recipient_contact_2' => 'nullable|string|max:30',
             'recipient_address' => 'required|string|max:2000',
             'recipient_city' => 'required|string|max:100',
+            'zone' => ['required', Rule::in(array_keys(DeliverySettings::ZONES))],
+            'charge_payer' => 'required|in:customer,us',
+            'customer_charge' => 'nullable|numeric|min:0',
             'amount' => 'required|numeric|min:0',
             'exchange' => 'required|in:0,1',
+        ], [
+            'waybill_id.required_if' => 'Enter the waybill number.',
+            'zone.required' => 'Pick the delivery area of the city.',
         ]);
 
-        if ($data['waybill_mode'] === 'existing' && empty($data['waybill_id'])) {
+        $businessId = (int) session('user.business_id');
+        $transaction = ! empty($data['transaction_id']) ? $this->findSale($businessId, $data['transaction_id']) : null;
+
+        // Stops a double click from making two waybills.
+        $lock = 'fardar-send:'.$businessId.':'.($transaction ? $transaction->id : md5($data['recipient_contact_1'].$data['recipient_address']));
+        if (! Cache::add($lock, 1, 60)) {
+            return back()->withInput()->with('status', ['success' => 0, 'msg' => 'This parcel is already being sent. Check the delivery list.']);
+        }
+
+        try {
+            return $this->sendParcel($request, $data, $businessId, $transaction);
+        } finally {
+            Cache::forget($lock);
+        }
+    }
+
+    private function sendParcel(Request $request, array $data, int $businessId, ?Transaction $transaction)
+    {
+        if ($transaction && ! $request->boolean('send_again') && ($existing = $this->activeParcel($businessId, (int) $transaction->id))) {
             return back()->withInput()->with('status', [
                 'success' => 0,
-                'msg' => 'Waybill ID is required for existing waybill mode.',
+                'msg' => 'Invoice '.$transaction->invoice_no.' already has waybill '.$existing->waybill_no.'. Tick "Send another parcel" to send one more.',
             ]);
         }
 
-        // Fardar rejects non-numeric order_id with status 202 — keep digits only.
-        $orderId = preg_replace('/\D+/', '', (string) ($data['order_id'] ?? ''));
-        $data['order_id'] = $orderId !== '' ? $orderId : null;
+        $cod = round((float) $data['amount'], 2);
+        $quote = $this->makeQuote($businessId, $data, $cod);
 
-        $businessId = session('user.business_id');
-
-        if (! empty($data['transaction_id'])) {
-            Transaction::where('business_id', $businessId)
-                ->where('type', 'sell')
-                ->findOrFail($data['transaction_id']);
+        $payer = $data['charge_payer'];
+        $charge = $payer === 'customer' ? round((float) ($data['customer_charge'] ?? 0), 2) : 0.0;
+        if ($transaction && (float) $transaction->shipping_charges > 0) {
+            $payer = 'included'; // the invoice already has a delivery charge
+            $charge = (float) $transaction->shipping_charges;
         }
 
-        $apiPayload = [
-            'order_id' => $data['order_id'] ?? '',
-            'parcel_weight' => $data['parcel_weight'],
+        // Fardar rejects letters in order_id.
+        $orderId = preg_replace('/\D+/', '', (string) ($data['order_id'] ?? ''));
+        $phone1 = $this->localPhone($data['recipient_contact_1']);
+        $phone2 = $this->localPhone((string) ($data['recipient_contact_2'] ?? ''));
+
+        // Saved before sending, so a waybill can never be created without a record here.
+        $parcel = ! empty($data['retry_id'])
+            ? DeliveryParcel::where('business_id', $businessId)->where(function ($q) {
+                $q->whereNull('api_status_code')->orWhere('api_status_code', '!=', 200);
+            })->findOrFail($data['retry_id'])
+            : new DeliveryParcel(['business_id' => $businessId, 'created_by' => auth()->id()]);
+        $parcel->fill([
+            'transaction_id' => optional($transaction)->id,
+            'order_id' => $orderId !== '' ? $orderId : null,
+            'waybill_no' => $data['waybill_mode'] === 'existing' ? $data['waybill_id'] : null,
+            'waybill_mode' => $data['waybill_mode'],
+            'brand' => $data['brand'],
+            'zone' => $data['zone'],
+            'parcel_weight' => (string) (float) $data['weight'],
+            'length_cm' => $data['length'] ?? null,
+            'width_cm' => $data['width'] ?? null,
+            'height_cm' => $data['height'] ?? null,
+            'billed_weight' => $quote['billed_weight'],
+            'courier_fee' => $quote['courier_fee'],
+            'cod_commission' => $quote['cod_commission'],
+            'charge_payer' => $payer,
+            'customer_charge' => $charge,
             'parcel_description' => $data['parcel_description'],
             'recipient_name' => $data['recipient_name'],
-            'recipient_contact_1' => $data['recipient_contact_1'],
-            'recipient_contact_2' => $data['recipient_contact_2'] ?? '',
+            'recipient_contact_1' => $phone1,
+            'recipient_contact_2' => $phone2 !== '' ? $phone2 : null,
             'recipient_address' => $data['recipient_address'],
             'recipient_city' => $data['recipient_city'],
-            'amount' => (string) $data['amount'],
+            'amount' => $cod,
+            'exchange' => (int) $data['exchange'],
+            'current_status' => 'Not sent',
+            'api_status_code' => null,
+            'api_response' => null,
+        ])->save();
+
+        $payload = [
+            'order_id' => $orderId,
+            'parcel_weight' => (string) $quote['billed_weight'],
+            'parcel_description' => $data['parcel_description'],
+            'recipient_name' => $data['recipient_name'],
+            'recipient_contact_1' => $phone1,
+            'recipient_contact_2' => $phone2,
+            'recipient_address' => $data['recipient_address'],
+            'recipient_city' => $data['recipient_city'],
+            'amount' => number_format($cod, 2, '.', ''),
             'exchange' => (string) $data['exchange'],
         ];
+        $result = $data['waybill_mode'] === 'existing'
+            ? $this->fardar->createExistingWaybill($payload + ['waybill_id' => $data['waybill_id']])
+            : $this->fardar->createNewWaybill($payload);
 
-        if ($data['waybill_mode'] === 'existing') {
-            $apiPayload['waybill_id'] = $data['waybill_id'];
-            $result = $this->fardar->createExistingWaybill($apiPayload);
-        } else {
-            $result = $this->fardar->createNewWaybill($apiPayload);
-        }
-
-        try {
-            $parcel = DeliveryParcel::create([
-                'business_id' => $businessId,
-                'transaction_id' => $data['transaction_id'] ?? null,
-                'order_id' => $data['order_id'] ?? null,
-                'waybill_no' => $result['waybill_no'] ?: ($data['waybill_id'] ?? null),
-                'waybill_mode' => $data['waybill_mode'],
-                'parcel_weight' => $data['parcel_weight'],
-                'parcel_description' => $data['parcel_description'],
-                'recipient_name' => $data['recipient_name'],
-                'recipient_contact_1' => $data['recipient_contact_1'],
-                'recipient_contact_2' => $data['recipient_contact_2'] ?? null,
-                'recipient_address' => $data['recipient_address'],
-                'recipient_city' => $data['recipient_city'],
-                'amount' => $data['amount'],
-                'exchange' => (int) $data['exchange'],
-                'current_status' => $result['success'] ? 'Pending' : 'api_failed',
-                'api_status_code' => $result['status'],
-                'api_response' => $result['raw'],
-                'created_by' => auth()->id(),
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Delivery parcel save failed: '.$e->getMessage(), [
-                'business_id' => $businessId,
-            ]);
-
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('status', [
-                    'success' => 0,
-                    'msg' => 'Fardar API responded but saving the delivery record failed. Run migrations (tracking_token) or check logs.',
-                ]);
-        }
-
-        if ($result['success']) {
-            try {
-                $parcel->pushStatusHistory($parcel->current_status ?: 'Pending');
-                $parcel->last_update_time = now();
-                $parcel->save();
-            } catch (\Throwable $e) {
-                Log::warning('Delivery status history save skipped: '.$e->getMessage(), [
-                    'parcel_id' => $parcel->id,
-                ]);
-            }
-        }
-
-        if ($result['success'] && $parcel->transaction_id) {
-            $tx = Transaction::find($parcel->transaction_id);
-            if ($tx) {
-                $details = trim((string) $tx->shipping_details);
-                $line = 'Fardar Waybill: '.$parcel->waybill_no;
-                if ($details === '' || ! str_contains($details, $line)) {
-                    $details = $details === '' ? $line : $details."\n".$line;
-                }
-                $tx->shipping_status = 'shipped';
-                $tx->shipping_details = $details;
-                $tx->save();
-            }
-        }
-
+        $parcel->api_status_code = $result['status'];
+        $parcel->api_response = $result['raw'];
         if (! $result['success']) {
-            return redirect()
-                ->route('delivery.show', $parcel->id)
-                ->with('status', [
-                    'success' => 0,
-                    'msg' => $result['message'],
-                ]);
+            $parcel->save();
+            $message = 'Not sent to Fardar: '.$result['message'].'.';
+            if ($result['status'] === null && $this->fardar->isConfigured()) {
+                $message .= ' Check the Fardar website before sending again, in case the parcel was created there.';
+            }
+
+            return redirect()->route('delivery.show', $parcel->id)->with('status', ['success' => 0, 'msg' => $message]);
+        }
+
+        $parcel->waybill_no = $result['waybill_no'] ?: $parcel->waybill_no;
+        $parcel->current_status = 'Pending';
+        $parcel->last_update_time = now();
+        $parcel->pushStatusHistory('Pending');
+        $parcel->save();
+
+        $message = 'Sent to Fardar. Waybill: '.$parcel->waybill_no.'.';
+        if ($transaction) {
+            try {
+                $this->updateSaleAfterSend($transaction, $parcel);
+                if ($payer === 'customer' && $charge > 0) {
+                    $message .= ' Delivery charge Rs. '.number_format($charge, 2).' is added to invoice '.$transaction->invoice_no.'.';
+                }
+            } catch (\Throwable $e) {
+                Log::error('Delivery sale update failed: '.$e->getMessage(), ['parcel_id' => $parcel->id]);
+                $message .= ' The invoice could not be updated. Check its delivery charge and shipping status.';
+            }
         }
 
         try {
+            DeliverySettings::rememberZone($businessId, $data['recipient_city'], $data['zone']);
             app(DeliveryTrackingNotifier::class)->notifyCreated($parcel->fresh());
         } catch (\Throwable $e) {
-            Log::warning('Delivery tracking WhatsApp failed: '.$e->getMessage(), [
-                'parcel_id' => $parcel->id,
-            ]);
+            Log::warning('Delivery follow-up failed: '.$e->getMessage(), ['parcel_id' => $parcel->id]);
         }
 
-        $successMsg = 'Successfully sent to Fardar Express Domestic. Waybill: '.$parcel->waybill_no;
+        return redirect()->route('delivery.show', $parcel->id)
+            ->with('swal_popup', ['type' => 'success', 'title' => 'Sent to Fardar', 'text' => $message]);
+    }
 
-        // Back to sales list with success popup (do not open packing slip)
-        if (! empty($parcel->transaction_id)) {
-            return redirect()
-                ->action([\App\Http\Controllers\SellController::class, 'index'])
-                ->with('status', [
-                    'success' => 1,
-                    'msg' => $successMsg,
-                ])
-                ->with('swal_popup', [
-                    'type' => 'success',
-                    'title' => 'Sent to Fardar',
-                    'text' => $successMsg,
-                ]);
+    /** Shipping status, waybill and, when the customer pays for delivery, the charge on the invoice. */
+    private function updateSaleAfterSend(Transaction $transaction, DeliveryParcel $parcel): void
+    {
+        $chargeAdded = false;
+
+        DB::transaction(function () use ($transaction, $parcel, &$chargeAdded) {
+            $sale = Transaction::lockForUpdate()->findOrFail($transaction->id);
+            $before = $sale->replicate();
+
+            $line = 'Fardar Waybill: '.$parcel->waybill_no;
+            if (! str_contains((string) $sale->shipping_details, $line)) {
+                $sale->shipping_details = trim($sale->shipping_details."\n".$line);
+            }
+            $sale->shipping_status = 'shipped';
+            if ($parcel->charge_payer === 'customer' && $parcel->customer_charge > 0) {
+                $sale->shipping_charges = (float) $sale->shipping_charges + (float) $parcel->customer_charge;
+                $sale->final_total = (float) $sale->final_total + (float) $parcel->customer_charge;
+                $chargeAdded = true;
+            }
+            $sale->save();
+
+            $util = app(TransactionUtil::class);
+            if ($chargeAdded) {
+                $util->updatePaymentStatus($sale->id, $sale->final_total);
+            }
+            $util->activityLog($sale->fresh(), 'edited', $before, ['update_note' => $line]);
+        });
+
+        if ($chargeAdded) {
+            SellCreatedOrModified::dispatch($transaction->fresh()); // updates the accounts
+        }
+    }
+
+    private function makeQuote(int $businessId, array $data, float $cod): array
+    {
+        return FardarRates::quote(
+            DeliverySettings::get($businessId), $data['zone'], (float) $data['weight'],
+            (float) ($data['length'] ?? 0), (float) ($data['width'] ?? 0), (float) ($data['height'] ?? 0), $cod
+        );
+    }
+
+    private function findSale(int $businessId, $id): Transaction
+    {
+        return Transaction::with('contact')
+            ->where('business_id', $businessId)
+            ->where('type', 'sell')
+            ->where('status', 'final')
+            ->findOrFail($id);
+    }
+
+    /** What the customer still has to pay on this invoice. */
+    private function balanceDue(Transaction $transaction): float
+    {
+        $paid = (float) app(TransactionUtil::class)->getTotalPaid($transaction->id);
+
+        return round(max(0, (float) $transaction->final_total - $paid), 2);
+    }
+
+    /** A waybill of this sale that is on the way or delivered. */
+    private function activeParcel(int $businessId, int $transactionId): ?DeliveryParcel
+    {
+        return DeliveryParcel::where('business_id', $businessId)
+            ->where('transaction_id', $transactionId)
+            ->where('api_status_code', 200)
+            ->where('state', '!=', 'failed')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /** +94 77 123 4567 -> 0771234567, the format Fardar accepts. */
+    private function localPhone(string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', $phone);
+        if (strlen($digits) === 11 && str_starts_with($digits, '94')) {
+            return '0'.substr($digits, 2);
         }
 
-        return redirect()
-            ->route('delivery.index')
-            ->with('status', [
-                'success' => 1,
-                'msg' => $successMsg,
-            ])
-            ->with('swal_popup', [
-                'type' => 'success',
-                'title' => 'Sent to Fardar',
-                'text' => $successMsg,
-            ]);
+        return strlen($digits) === 9 ? '0'.$digits : $digits;
+    }
+
+    public function settings()
+    {
+        $this->checkSettingsAccess();
+
+        return view('delivery.settings', [
+            'settings' => DeliverySettings::get((int) session('user.business_id')),
+            'webhookUrl' => $this->webhookUrl(),
+            'webhookKeySet' => (string) config('services.fardar.webhook_key') !== '',
+            'fardarConfigured' => $this->fardar->isConfigured(),
+        ]);
+    }
+
+    public function saveSettings(Request $request)
+    {
+        $this->checkSettingsAccess();
+
+        $rules = [
+            'cod_over' => 'required|numeric|min:0',
+            'cod_percent' => 'required|numeric|min:0|max:100',
+            'volume_divisor' => 'required|numeric|min:1',
+            'tax_percent' => 'required|numeric|min:0|max:100',
+            'cities' => 'nullable|array',
+            'cities.*.name' => 'nullable|string|max:100',
+            'cities.*.zone' => ['nullable', Rule::in(array_keys(DeliverySettings::ZONES))],
+        ];
+        foreach (array_keys(DeliverySettings::ZONES) as $zone) {
+            $rules["rates.$zone.first"] = 'required|numeric|min:0';
+            $rules["rates.$zone.extra"] = 'required|numeric|min:0';
+        }
+        foreach (array_keys(DeliverySettings::BRANDS) as $brand) {
+            $rules["senders.$brand.name"] = 'required|string|max:100';
+            $rules["senders.$brand.address"] = 'required|string|max:255';
+            $rules["senders.$brand.phone"] = 'required|string|max:50';
+            $rules["senders.$brand.email"] = 'nullable|string|max:100';
+        }
+        $data = $request->validate($rules);
+
+        $cities = [];
+        foreach ($data['cities'] ?? [] as $city) {
+            $name = trim((string) ($city['name'] ?? ''));
+            if ($name !== '') {
+                $cities[$name] = $city['zone'] ?? null;
+            }
+        }
+        $data['cities'] = $cities;
+        DeliverySettings::save((int) session('user.business_id'), $data);
+
+        return redirect()->route('delivery.settings')->with('status', ['success' => 1, 'msg' => 'Delivery settings saved.']);
+    }
+
+    private function checkSettingsAccess(): void
+    {
+        if (! auth()->user()->can('business_settings.access')) {
+            abort(403, 'Unauthorized.');
+        }
+    }
+
+    private function webhookUrl(): string
+    {
+        $key = (string) config('services.fardar.webhook_key');
+
+        return url('/delivery/webhook/status').($key !== '' ? '?key='.rawurlencode($key) : '');
     }
 
     /**
@@ -373,22 +508,12 @@ class DeliveryController extends Controller
 
         if ($q !== '') {
             $parcel = DeliveryParcel::with('transaction')
+                ->where('api_status_code', 200)
                 ->where(function ($query) use ($q) {
-                    $query->where('waybill_no', $q)
-                        ->orWhere('order_id', $q);
-                    if (DeliveryParcel::hasTrackingTokenColumn()) {
-                        $query->orWhere('tracking_token', $q);
-                    }
-                    if (ctype_digit($q)) {
-                        $query->orWhere('id', (int) $q);
-                    }
+                    $query->where('waybill_no', $q)->orWhere('order_id', $q);
                 })
                 ->orderByDesc('id')
                 ->first();
-
-            if ($parcel && DeliveryParcel::hasTrackingTokenColumn() && ! empty($parcel->tracking_token)) {
-                return redirect()->route('delivery.tracking_portal.show', $parcel->tracking_token);
-            }
 
             if ($parcel) {
                 return response()
@@ -436,6 +561,7 @@ class DeliveryController extends Controller
             ->view('delivery.tracking_portal', [
                 'parcel' => $parcel,
                 'mode' => 'result',
+                'private' => true,
                 'search' => $parcel->waybill_no,
                 'error' => null,
             ])
@@ -471,248 +597,122 @@ class DeliveryController extends Controller
     }
 
     /**
-     * Printable packing slip (QR tracking + letterhead).
+     * Printable packing slip of a parcel sent to Fardar.
      */
     public function packingSlip(Request $request, $id)
     {
         $this->checkAccess();
 
-        $businessId = session('user.business_id');
-        $parcel = DeliveryParcel::with(['transaction'])
-            ->where('business_id', $businessId)
+        $parcel = DeliveryParcel::with('transaction')
+            ->where('business_id', session('user.business_id'))
             ->findOrFail($id);
 
-        if (empty($parcel->tracking_token)) {
-            $parcel->trackingUrl();
-            $parcel->refresh();
-        }
-
-        $business = Business::find($businessId);
-        $location = null;
-        if ($parcel->transaction && $parcel->transaction->location_id) {
-            $location = BusinessLocation::find($parcel->transaction->location_id);
-        }
-        if (! $location) {
-            $location = BusinessLocation::where('business_id', $businessId)->first();
-        }
-
-        $pickup = $this->packingSlipPickupDetails();
-        $pickupName = $pickup['name'];
-        $pickupPhone = $pickup['phone'];
-        $pickupAddress = $pickup['address'];
-
-        $orientation = in_array($request->get('orientation'), ['portrait', 'landscape'], true)
-            ? $request->get('orientation')
-            : 'portrait';
-        $unit = in_array($request->get('unit'), ['mm', 'in', 'cm'], true)
-            ? $request->get('unit')
-            : 'in';
-
-        $presets = [
-            '4x6' => ['w' => 4, 'h' => 6, 'unit' => 'in'],
-            '4x4' => ['w' => 4, 'h' => 4, 'unit' => 'in'],
-            '100x150' => ['w' => 100, 'h' => 150, 'unit' => 'mm'],
-            'a6' => ['w' => 105, 'h' => 148, 'unit' => 'mm'],
-            'a5' => ['w' => 148, 'h' => 210, 'unit' => 'mm'],
-            'a4' => ['w' => 210, 'h' => 297, 'unit' => 'mm'],
-        ];
-
-        $sizeKey = (string) $request->get('size', '4x6');
-        if ($sizeKey !== 'custom' && isset($presets[$sizeKey])) {
-            $width = $presets[$sizeKey]['w'];
-            $height = $presets[$sizeKey]['h'];
-            $unit = $presets[$sizeKey]['unit'];
-        } else {
-            $sizeKey = 'custom';
-            $width = (float) $request->get('width', 4);
-            $height = (float) $request->get('height', 6);
-            if ($width <= 0) {
-                $width = 4;
-            }
-            if ($height <= 0) {
-                $height = 6;
-            }
-        }
-
-        // Landscape: swap so width is the longer edge for presets
-        if ($orientation === 'landscape' && $sizeKey !== 'custom') {
-            $tmp = $width;
-            $width = $height;
-            $height = $tmp;
-        }
-
-        $trackUrl = $parcel->trackingUrl();
-        $waybill = (string) ($parcel->waybill_no ?: ('PW-'.$parcel->id));
-
-        return view('delivery.packing_slip', [
-            'parcel' => $parcel,
-            'business' => $business,
-            'pickupName' => $pickupName,
-            'pickupPhone' => $pickupPhone,
-            'pickupAddress' => $pickupAddress,
-            'trackUrl' => $trackUrl,
-            'waybill' => $waybill,
-            'orientation' => $orientation,
-            'sizeKey' => $sizeKey,
-            'width' => $width,
-            'height' => $height,
-            'unit' => $unit,
-            'presets' => $presets,
-            'formAction' => route('delivery.packing_slip', $parcel->id),
-            'backUrl' => route('delivery.show', $parcel->id),
-        ]);
+        return $this->slipView($request, $parcel, route('delivery.packing_slip', $parcel->id), route('delivery.show', $parcel->id));
     }
 
     /**
-     * Packing slip from a sale (uses Fardar parcel when available).
+     * Packing slip from a sale. Uses its Fardar parcel when there is one.
      */
     public function packingSlipForSale(Request $request, $transactionId)
     {
         $this->checkAccess();
 
-        $businessId = session('user.business_id');
+        $businessId = (int) session('user.business_id');
         $transaction = Transaction::with('contact')
             ->where('business_id', $businessId)
             ->where('type', 'sell')
             ->findOrFail($transactionId);
 
-        $parcel = DeliveryParcel::with('transaction')
-            ->where('business_id', $businessId)
-            ->where('transaction_id', $transaction->id)
-            ->orderByDesc('id')
-            ->first();
-
-        if ($parcel) {
-            return $this->packingSlip($request, $parcel->id);
+        $parcel = $this->activeParcel($businessId, (int) $transaction->id);
+        if (! $parcel) {
+            $contact = $transaction->contact;
+            $parcel = new DeliveryParcel([
+                'business_id' => $businessId,
+                'transaction_id' => $transaction->id,
+                'recipient_name' => $transaction->delivered_to ?: (optional($contact)->name ?: optional($contact)->supplier_business_name ?: 'Customer'),
+                'recipient_contact_1' => optional($contact)->mobile ?: optional($contact)->landline,
+                'recipient_contact_2' => optional($contact)->alternate_number,
+                'recipient_address' => $this->buildAddress($contact, $transaction),
+                'recipient_city' => optional($contact)->city,
+                'amount' => $this->balanceDue($transaction),
+            ]);
         }
-
-        $business = Business::find($businessId);
-        $location = $transaction->location_id
-            ? BusinessLocation::find($transaction->location_id)
-            : BusinessLocation::where('business_id', $businessId)->first();
-
-        $contact = $transaction->contact;
-        $recipientName = trim((string) (optional($contact)->name ?: optional($contact)->supplier_business_name ?: 'Customer'));
-        $recipientPhone = trim((string) (optional($contact)->mobile ?: optional($contact)->landline ?: ''));
-        $recipientAddress = $this->buildAddress($contact, $transaction);
-        $recipientCity = trim((string) (optional($contact)->city ?: ''));
-
-        $parcel = new DeliveryParcel([
-            'business_id' => $businessId,
-            'transaction_id' => $transaction->id,
-            'order_id' => $transaction->invoice_no,
-            'waybill_no' => $transaction->invoice_no,
-            'parcel_weight' => '—',
-            'parcel_description' => 'Invoice '.$transaction->invoice_no,
-            'recipient_name' => $recipientName,
-            'recipient_contact_1' => $recipientPhone !== '' ? $recipientPhone : '—',
-            'recipient_address' => $recipientAddress !== '' ? $recipientAddress : '—',
-            'recipient_city' => $recipientCity !== '' ? $recipientCity : '—',
-            'amount' => (float) ($transaction->final_total ?? 0),
-            'current_status' => $transaction->shipping_status ?: 'Pending',
-        ]);
-        $parcel->id = 0;
         $parcel->setRelation('transaction', $transaction);
 
-        $pickup = $this->packingSlipPickupDetails();
-        $pickupName = $pickup['name'];
-        $pickupPhone = $pickup['phone'];
-        $pickupAddress = $pickup['address'];
+        return $this->slipView($request, $parcel, route('delivery.sale_packing_slip', $transaction->id),
+            action([\App\Http\Controllers\SellController::class, 'index']));
+    }
 
-        $orientation = in_array($request->get('orientation'), ['portrait', 'landscape'], true)
-            ? $request->get('orientation')
-            : 'portrait';
-        $unit = in_array($request->get('unit'), ['mm', 'in', 'cm'], true)
-            ? $request->get('unit')
-            : 'in';
+    private function slipView(Request $request, DeliveryParcel $parcel, string $formAction, string $backUrl)
+    {
+        $settings = DeliverySettings::get((int) $parcel->business_id);
+        $transaction = $parcel->transaction;
+        $brand = array_key_exists((string) $request->get('brand'), DeliverySettings::BRANDS)
+            ? $request->get('brand')
+            : $parcel->brandKey();
 
-        $presets = [
-            '4x6' => ['w' => 4, 'h' => 6, 'unit' => 'in'],
-            '4x4' => ['w' => 4, 'h' => 4, 'unit' => 'in'],
-            '100x150' => ['w' => 100, 'h' => 150, 'unit' => 'mm'],
-            'a6' => ['w' => 105, 'h' => 148, 'unit' => 'mm'],
-            'a5' => ['w' => 148, 'h' => 210, 'unit' => 'mm'],
-            'a4' => ['w' => 210, 'h' => 297, 'unit' => 'mm'],
+        $sizes = [
+            '4x6' => ['4 × 6 in label', 4, 6, 'in'],
+            '4x4' => ['4 × 4 in label', 4, 4, 'in'],
+            '100x150' => ['100 × 150 mm label', 100, 150, 'mm'],
+            'a6' => ['A6', 105, 148, 'mm'],
+            'a5' => ['A5', 148, 210, 'mm'],
+            'a4' => ['A4', 210, 297, 'mm'],
         ];
-
+        $landscape = $request->get('orientation') === 'landscape';
         $sizeKey = (string) $request->get('size', '4x6');
-        if ($sizeKey !== 'custom' && isset($presets[$sizeKey])) {
-            $width = $presets[$sizeKey]['w'];
-            $height = $presets[$sizeKey]['h'];
-            $unit = $presets[$sizeKey]['unit'];
+        if (isset($sizes[$sizeKey])) {
+            [, $width, $height, $unit] = $sizes[$sizeKey];
+            if ($landscape) {
+                [$width, $height] = [$height, $width];
+            }
         } else {
             $sizeKey = 'custom';
-            $width = (float) $request->get('width', 4);
-            $height = (float) $request->get('height', 6);
-            if ($width <= 0) {
-                $width = 4;
-            }
-            if ($height <= 0) {
-                $height = 6;
-            }
+            $width = (float) $request->get('width') ?: 4;
+            $height = (float) $request->get('height') ?: 6;
+            $unit = in_array($request->get('unit'), ['mm', 'in', 'cm'], true) ? $request->get('unit') : 'in';
         }
 
-        if ($orientation === 'landscape' && $sizeKey !== 'custom') {
-            $tmp = $width;
-            $width = $height;
-            $height = $tmp;
+        $items = collect();
+        if ($transaction) {
+            $transaction->load(['sell_lines' => function ($q) {
+                $q->whereNull('parent_sell_line_id');
+            }, 'sell_lines.product', 'sell_lines.product.unit', 'sell_lines.sub_unit']);
+            $items = $transaction->sell_lines;
         }
 
-        if (empty($transaction->invoice_token)) {
-            $transaction->invoice_token = app(\App\Utils\Util::class)->generateToken();
-            $transaction->save();
+        $sent = $parcel->exists && $parcel->isSynced();
+        if ($sent) {
+            $trackUrl = $parcel->trackingUrl();
+        } elseif ($transaction) {
+            if (empty($transaction->invoice_token)) {
+                $transaction->invoice_token = app(\App\Utils\Util::class)->generateToken();
+                $transaction->save();
+            }
+            $trackUrl = route('show_invoice', ['token' => $transaction->invoice_token]);
+        } else {
+            $trackUrl = null;
         }
-        $trackUrl = route('show_invoice', ['token' => $transaction->invoice_token]);
-        $waybill = (string) $transaction->invoice_no;
 
         return view('delivery.packing_slip', [
             'parcel' => $parcel,
-            'business' => $business,
-            'pickupName' => $pickupName,
-            'pickupPhone' => $pickupPhone,
-            'pickupAddress' => $pickupAddress,
+            'brand' => $brand,
+            'sender' => $settings['senders'][$brand],
+            'logo' => DeliverySettings::logo($brand),
+            'items' => $items,
+            'sent' => $sent,
+            'orderNo' => optional($transaction)->invoice_no ?: $parcel->order_id,
+            'code' => (string) ($sent ? $parcel->waybill_no : (optional($transaction)->invoice_no ?: $parcel->order_id)),
             'trackUrl' => $trackUrl,
-            'waybill' => $waybill,
-            'orientation' => $orientation,
+            'sizes' => $sizes,
             'sizeKey' => $sizeKey,
+            'landscape' => $landscape,
             'width' => $width,
             'height' => $height,
             'unit' => $unit,
-            'presets' => $presets,
-            'formAction' => route('delivery.sale_packing_slip', $transaction->id),
-            'backUrl' => action([\App\Http\Controllers\SellController::class, 'index']),
+            'formAction' => $formAction,
+            'backUrl' => $backUrl,
         ]);
-    }
-
-    /**
-     * Fixed Attract pickup block for packing slips.
-     *
-     * @return array{name: string, address: string, phone: string}
-     */
-    protected function packingSlipPickupDetails(): array
-    {
-        return [
-            'name' => trim((string) config('services.fardar.pickup_name', 'Attract wear & printing solutions')),
-            'address' => trim((string) config('services.fardar.pickup_address', '387 7 Sama Mawatha Biyagama')),
-            'phone' => trim((string) config('services.fardar.pickup_phone', '706668885')),
-        ];
-    }
-
-    protected function formatLocationAddress(?BusinessLocation $location): string
-    {
-        if (! $location) {
-            return '';
-        }
-
-        $parts = array_filter([
-            trim((string) $location->landmark),
-            trim((string) $location->city),
-            trim((string) $location->state),
-            trim((string) $location->zip_code),
-            trim((string) $location->country),
-        ], fn ($p) => $p !== '');
-
-        return implode(', ', $parts);
     }
 
     public function searchSales(Request $request)
@@ -745,8 +745,9 @@ class DeliveryController extends Controller
                     'invoice_no' => $t->invoice_no,
                     'customer' => optional($t->contact)->name,
                     'mobile' => optional($t->contact)->mobile,
-                    'total' => $t->final_total,
-                    'date' => optional($t->transaction_date)->format('Y-m-d'),
+                    'brand' => DeliverySettings::BRANDS[DeliverySettings::brand($t->document_brand)],
+                    'total' => (float) $t->final_total,
+                    'date' => \Carbon\Carbon::parse($t->transaction_date)->format('Y-m-d'),
                 ];
             });
 
@@ -758,6 +759,11 @@ class DeliveryController extends Controller
      */
     public function statusWebhook(Request $request)
     {
+        $key = (string) config('services.fardar.webhook_key');
+        if ($key !== '' && ! hash_equals($key, (string) $request->query('key'))) {
+            return response()->json(['status' => 403, 'message' => 'Invalid key'], 403);
+        }
+
         $waybillId = $request->input('waybill_id')
             ?? $request->input('waybill_no');
         $deliveryStatus = $request->input('delivery_status')
@@ -770,7 +776,7 @@ class DeliveryController extends Controller
             return response()->json(['status' => 400, 'message' => 'Missing waybill_id or delivery_status'], 400);
         }
 
-        $parcel = DeliveryParcel::where('waybill_no', $waybillId)->first();
+        $parcel = DeliveryParcel::where('waybill_no', $waybillId)->where('api_status_code', 200)->orderByDesc('id')->first();
 
         if (! $parcel) {
             Log::info('Fardar webhook for unknown waybill', [
@@ -784,25 +790,14 @@ class DeliveryController extends Controller
         $previousStatus = $parcel->current_status;
 
         $parcel->current_status = $deliveryStatus;
-        $parcel->last_update_time = $lastUpdate
-            ? date('Y-m-d H:i:s', strtotime($lastUpdate))
-            : now();
+        $updatedAt = $lastUpdate ? strtotime((string) $lastUpdate) : false;
+        $parcel->last_update_time = $updatedAt ? date('Y-m-d H:i:s', $updatedAt) : now();
         $parcel->pushStatusHistory($deliveryStatus, $parcel->last_update_time);
         $parcel->save();
 
         if ($parcel->transaction_id) {
-            $shippingStatus = 'shipped';
-            $lower = strtolower($deliveryStatus);
-            if (str_contains($lower, 'deliver') || str_contains($lower, 'complet')) {
-                $shippingStatus = 'delivered';
-            } elseif (str_contains($lower, 'cancel')) {
-                $shippingStatus = 'cancelled';
-            } elseif (str_contains($lower, 'pack')) {
-                $shippingStatus = 'packed';
-            }
-
             Transaction::where('id', $parcel->transaction_id)->update([
-                'shipping_status' => $shippingStatus,
+                'shipping_status' => $parcel->shippingStatus(),
             ]);
         }
 

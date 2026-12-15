@@ -2,6 +2,7 @@
 
 namespace App;
 
+use App\Services\DeliverySettings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -23,6 +24,10 @@ class DeliveryParcel extends Model
 
     protected static function booted()
     {
+        static::saving(function (DeliveryParcel $parcel) {
+            $parcel->state = static::stateOf($parcel->current_status);
+        });
+
         static::creating(function (DeliveryParcel $parcel) {
             if (! static::hasTrackingTokenColumn()) {
                 return;
@@ -132,23 +137,50 @@ class DeliveryParcel extends Model
         $this->status_history = $history;
     }
 
-    public static function statusBadgeClass(?string $status): string
+    /**
+     * Fardar sends free text. Sort it into pending, transit, delivered or failed.
+     * "Out for delivery" is not delivered, and "undelivered" is a failure.
+     */
+    public static function stateOf(?string $status): string
     {
         $s = strtolower(trim((string) $status));
 
         if ($s === '' || $s === 'pending') {
             return 'pending';
         }
-        if (str_contains($s, 'deliver') || str_contains($s, 'complet')) {
-            return 'delivered';
-        }
-        if (str_contains($s, 'cancel') || str_contains($s, 'return') || str_contains($s, 'fail') || str_contains($s, 'removed')) {
+        if (preg_match('/undeliver|not (yet )?deliver|not sent|fail|cancel|return|reject|refus|removed|lost/', $s)) {
             return 'failed';
         }
-        if (str_contains($s, 'transit') || str_contains($s, 'ship') || str_contains($s, 'out') || str_contains($s, 'pick') || str_contains($s, 'wait')) {
-            return 'transit';
+        if (preg_match('/\bdelivered\b|complet/', $s) && ! preg_match('/to be delivered|partial/', $s)) {
+            return 'delivered';
         }
 
         return 'transit';
+    }
+
+    public static function statusBadgeClass(?string $status): string
+    {
+        return static::stateOf($status);
+    }
+
+    /** Shipping status of the sale for this courier status. */
+    public function shippingStatus(): string
+    {
+        if ($this->state === 'failed') {
+            return preg_match('/cancel|return|reject|refus|removed|lost/i', (string) $this->current_status) ? 'cancelled' : 'shipped';
+        }
+
+        return $this->state === 'delivered' ? 'delivered' : 'shipped';
+    }
+
+    public function brandKey(): string
+    {
+        return DeliverySettings::brand($this->brand ?: optional($this->transaction)->document_brand);
+    }
+
+    /** Estimated Fardar bill for this parcel. Null for parcels sent before costs were recorded. */
+    public function fardarCost(): ?float
+    {
+        return $this->courier_fee === null ? null : (float) $this->courier_fee + (float) $this->cod_commission;
     }
 }

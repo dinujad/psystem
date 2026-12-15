@@ -1,378 +1,189 @@
+@php
+    // Everything on the slip is sized from its paper, so it fits a label as well as A4.
+    $short = $landscape || $width > $height * 0.9;
+    $base = $short ? min($width / 1.5, $height) : min($width, $height / 1.5);
+    $cod = (float) $parcel->amount;
+    $maxItems = $short ? 4 : 6;
+    $qty = function ($n) {
+        return rtrim(rtrim(number_format((float) $n, 2), '0'), '.');
+    };
+    $accent = $brand === 'safetysign' ? '#f9a810' : '#e31e24';
+@endphp
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Packing Slip — {{ $waybill }}</title>
+    <title>Packing slip {{ $code }}</title>
     <style>
-        :root {
-            --ink: #111;
-            --muted: #444;
-            --line: #222;
-            --w: {{ $width }}{{ $unit }};
-            --h: {{ $height }}{{ $unit }};
-        }
-        * { box-sizing: border-box; }
-        body {
-            margin: 0;
-            background: #e5e7eb;
-            color: var(--ink);
-            font-family: "Segoe UI", Arial, Helvetica, sans-serif;
-        }
-        .toolbar {
-            position: sticky;
-            top: 0;
-            z-index: 20;
-            background: #111827;
-            color: #fff;
-            padding: 12px 16px;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 10px 14px;
-            align-items: end;
-            box-shadow: 0 2px 10px rgba(0,0,0,.2);
-        }
-        .toolbar label {
-            display: block;
-            font-size: 10px;
-            text-transform: uppercase;
-            letter-spacing: .06em;
-            color: #9ca3af;
-            margin-bottom: 4px;
-        }
-        .toolbar select,
-        .toolbar input {
-            height: 34px;
-            border-radius: 8px;
-            border: 1px solid #374151;
-            background: #1f2937;
-            color: #fff;
-            padding: 0 10px;
-            min-width: 90px;
-        }
-        .toolbar .group { display: flex; flex-direction: column; }
-        .toolbar .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
-        .toolbar button,
-        .toolbar a.btn {
-            height: 34px;
-            border: none;
-            border-radius: 8px;
-            padding: 0 14px;
-            font-weight: 700;
-            font-size: 13px;
-            cursor: pointer;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
-            color: #fff;
-            background: #ED1C24;
-        }
-        .toolbar a.btn.ghost {
-            background: transparent;
-            border: 1px solid #6b7280;
-            color: #e5e7eb;
-        }
-        .stage {
-            padding: 24px;
-            display: flex;
-            justify-content: center;
-        }
-        .slip {
-            width: var(--w);
-            height: var(--h);
-            background: #fff;
-            border: 1.5px solid #000;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            box-shadow: 0 8px 30px rgba(0,0,0,.12);
-        }
-        .slip.landscape { flex-direction: column; }
+        * { box-sizing:border-box; margin:0; }
+        body { background:#e5e7eb; color:#000; font-family:Arial, Helvetica, sans-serif; }
+        .bar { background:#fff; border-bottom:1px solid #d1d5db; padding:12px 18px; display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; font-size:13px; }
+        .bar label { font-size:12px; font-weight:700; color:#4b5563; }
+        .bar select, .bar input { display:block; margin-top:4px; height:36px; border:1px solid #d1d5db; border-radius:8px; padding:0 10px; font-size:14px; background:#fff; color:#111827; }
+        .bar input { width:80px; }
+        .bar button, .bar a { height:36px; border-radius:8px; padding:0 16px; font-size:13px; font-weight:700; border:1px solid #d1d5db; background:#fff; color:#374151; text-decoration:none; display:inline-flex; align-items:center; cursor:pointer; }
+        .bar .print { background:#1d4ed8; border-color:#1d4ed8; color:#fff; }
+        .stage { padding:24px; display:flex; justify-content:center; }
 
-        .hdr {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            padding: 6px 8px 5px;
-            border-bottom: 1.5px solid var(--line);
-            min-height: 14%;
-            max-height: 18%;
-        }
-        .hdr-logo {
-            flex: 1 1 auto;
-            min-width: 0;
-            display: flex;
-            align-items: center;
-            justify-content: flex-start;
-            height: 100%;
-        }
-        .hdr-logo img {
-            max-width: 100%;
-            max-height: 100%;
-            width: auto;
-            height: auto;
-            object-fit: contain;
-            object-position: left center;
-            display: block;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-        }
-        @media print {
-            .hdr-logo img {
-                max-height: 18mm !important;
-                max-width: 70% !important;
-            }
-        }
-        .hdr-waybill {
-            flex: 0 0 auto;
-            text-align: right;
-            font-weight: 800;
-            font-size: clamp(11px, 2.4vw, 15px);
-            line-height: 1.2;
-            white-space: nowrap;
-            padding-left: 6px;
-        }
-
-        .sec {
-            padding: 7px 10px 8px;
-            border-bottom: 1.5px solid var(--line);
-        }
-        .sec h3 {
-            margin: 0 0 5px;
-            font-size: clamp(11px, 2.2vw, 14px);
-            font-weight: 800;
-        }
-        .sec .line {
-            font-size: clamp(10px, 2vw, 13px);
-            line-height: 1.35;
-            margin: 0 0 2px;
-            word-break: break-word;
-        }
-        .sec .line strong { font-weight: 700; }
-
-        .body-cols {
-            flex: 1 1 auto;
-            display: flex;
-            flex-direction: column;
-            min-height: 0;
-        }
-        .slip.landscape .body-cols {
-            flex-direction: row;
-        }
-        .slip.landscape .body-cols .sec {
-            flex: 1;
-            border-bottom: none;
-        }
-        .slip.landscape .body-cols .sec + .sec {
-            border-left: 1.5px solid var(--line);
-        }
-
-        .foot {
-            margin-top: auto;
-            padding: 8px 10px 10px;
-            display: grid;
-            grid-template-columns: 1fr 1.2fr;
-            gap: 8px;
-            align-items: end;
-            min-height: 28%;
-        }
-        .slip.landscape .foot {
-            grid-template-columns: 1.1fr 1fr 1.2fr;
-            min-height: 32%;
-        }
-        .cod {
-            font-size: clamp(13px, 2.8vw, 18px);
-            font-weight: 800;
-            text-align: right;
-            grid-column: 1 / -1;
-            margin-bottom: 2px;
-        }
-        .slip.landscape .cod {
-            grid-column: auto;
-            text-align: left;
-            align-self: start;
-        }
-        .qr-wrap, .bc-wrap {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: flex-end;
-            gap: 4px;
-        }
-        .qr-wrap img {
-            width: min(28%, 110px);
-            min-width: 72px;
-            height: auto;
-            image-rendering: pixelated;
-        }
-        .slip.landscape .qr-wrap img {
-            width: min(90px, 18vw);
-            min-width: 70px;
-        }
-        .bc-wrap img {
-            width: 100%;
-            max-width: 220px;
-            height: auto;
-            max-height: 48px;
-        }
-        .code-label {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: .02em;
-            text-align: center;
-        }
-        .track-hint {
-            font-size: 9px;
-            color: var(--muted);
-            text-align: center;
-            max-width: 140px;
-            word-break: break-all;
-            line-height: 1.2;
-        }
+        .slip { --u:calc({{ round($base, 4) }}{{ $unit }} / 100); width:{{ $width }}{{ $unit }}; height:{{ $height }}{{ $unit }}; background:#fff; overflow:hidden; display:flex; flex-direction:column; padding:calc(var(--u) * 3.5); font-size:calc(var(--u) * 3.3); line-height:1.3; }
+        .top { display:flex; justify-content:space-between; align-items:center; gap:calc(var(--u) * 3); padding-bottom:calc(var(--u) * 2); border-bottom:calc(var(--u) * 1) solid {{ $accent }}; }
+        .top .logo { height:calc(var(--u) * 14); width:calc(var(--u) * 42); object-fit:contain; object-position:left center; }
+        .top .logo.printworks { object-fit:cover; object-position:left 62%; width:calc(var(--u) * 36); }
+        .top .ref { text-align:right; }
+        .top .ref b { display:block; font-size:calc(var(--u) * 5); }
+        .main { flex:1; min-height:0; display:flex; flex-direction:column; }
+        .side .main { flex-direction:row; gap:calc(var(--u) * 4); }
+        .side .main > div { flex:1; min-width:0; display:flex; flex-direction:column; }
+        h2 { font-size:calc(var(--u) * 3.1); font-weight:700; color:#333; margin-bottom:calc(var(--u) * .6); }
+        .to { padding:calc(var(--u) * 2.4) 0; border-bottom:1px solid #000; }
+        .to .name { font-size:calc(var(--u) * 5.4); font-weight:700; line-height:1.15; }
+        .to .addr { font-size:calc(var(--u) * 4.1); margin:calc(var(--u) * .8) 0; overflow-wrap:anywhere; }
+        .to .city, .to .tel { font-size:calc(var(--u) * 5); font-weight:700; }
+        .from { padding:calc(var(--u) * 2) 0; border-bottom:1px solid #000; }
+        .items { padding:calc(var(--u) * 2) 0; flex:1; min-height:0; overflow:hidden; }
+        .items div { display:flex; justify-content:space-between; gap:calc(var(--u) * 3); }
+        .items div span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .items div span:last-child { white-space:nowrap; font-weight:700; }
+        .cod { border:calc(var(--u) * .6) solid #000; padding:calc(var(--u) * 1.6) calc(var(--u) * 2.5); display:flex; justify-content:space-between; align-items:center; margin-bottom:calc(var(--u) * 2); }
+        .cod b { font-size:calc(var(--u) * 6.4); white-space:nowrap; }
+        .codes { display:flex; align-items:center; justify-content:space-between; gap:calc(var(--u) * 4); }
+        .codes .bc { flex:1; text-align:center; min-width:0; }
+        .codes .bc img { width:100%; height:calc(var(--u) * 12); }
+        .codes .bc b { font-size:calc(var(--u) * 4.4); letter-spacing:.04em; }
+        .codes .qr { text-align:center; font-size:calc(var(--u) * 2.6); }
+        .codes .qr img { width:calc(var(--u) * 18); height:calc(var(--u) * 18); display:block; }
 
         @media print {
-            @page {
-                size: {{ $width }}{{ $unit }} {{ $height }}{{ $unit }};
-                margin: 0;
-            }
-            body { background: #fff; }
-            .toolbar, .no-print { display: none !important; }
-            .stage { padding: 0; }
-            .slip {
-                box-shadow: none;
-                page-break-inside: avoid;
-            }
+            @page { size:{{ $width }}{{ $unit }} {{ $height }}{{ $unit }}; margin:0; }
+            body { background:#fff; }
+            .bar { display:none; }
+            .stage { padding:0; display:block; }
+            .slip { -webkit-print-color-adjust:exact; print-color-adjust:exact; break-inside:avoid; }
         }
     </style>
 </head>
 <body>
-@php
-    $recipientAddress = preg_replace("/\r\n|\r|\n/", "\n", (string) $parcel->recipient_address);
-    $orderNo = optional($parcel->transaction)->invoice_no ?: ($parcel->order_id ?: '—');
-    $cod = number_format((float) $parcel->amount, 2);
-    $letterheadCandidates = [
-        public_path('images/footer.png'),
-        public_path('images/printworks_logo.png'),
-        public_path('images/logo.png'),
-        public_path('images/logo.jpeg'),
-    ];
-    $letterheadUrl = null;
-    foreach ($letterheadCandidates as $letterhead) {
-        if (file_exists($letterhead)) {
-            $mime = mime_content_type($letterhead) ?: 'image/png';
-            $letterheadUrl = 'data:'.$mime.';base64,'.base64_encode(file_get_contents($letterhead));
-            break;
-        }
-    }
-@endphp
-
-<form class="toolbar no-print" method="get" action="{{ $formAction ?? route('delivery.packing_slip', $parcel->id) }}">
-    <div class="group">
-        <label>Orientation</label>
-        <select name="orientation" onchange="this.form.submit()">
-            <option value="portrait" @selected($orientation === 'portrait')>Vertical (Portrait)</option>
-            <option value="landscape" @selected($orientation === 'landscape')>Horizontal (Landscape)</option>
+<form class="bar" method="get" action="{{ $formAction }}">
+    <label>Brand
+        <select name="brand" onchange="this.form.submit()">
+            @foreach(\App\Services\DeliverySettings::BRANDS as $key => $label)
+                <option value="{{ $key }}" {{ $brand === $key ? 'selected' : '' }}>{{ $label }}</option>
+            @endforeach
         </select>
-    </div>
-    <div class="group">
-        <label>Size preset</label>
-        <select name="size" id="size-preset" onchange="toggleCustom(this.value); this.form.submit()">
-            <option value="4x6" @selected($sizeKey === '4x6')>4 × 6 in (label)</option>
-            <option value="4x4" @selected($sizeKey === '4x4')>4 × 4 in</option>
-            <option value="100x150" @selected($sizeKey === '100x150')>100 × 150 mm</option>
-            <option value="a6" @selected($sizeKey === 'a6')>A6</option>
-            <option value="a5" @selected($sizeKey === 'a5')>A5</option>
-            <option value="a4" @selected($sizeKey === 'a4')>A4</option>
-            <option value="custom" @selected($sizeKey === 'custom')>Custom…</option>
+    </label>
+    <label>Paper
+        <select name="size" onchange="this.form.submit()">
+            @foreach($sizes as $key => $size)
+                <option value="{{ $key }}" {{ $sizeKey === $key ? 'selected' : '' }}>{{ $size[0] }}</option>
+            @endforeach
+            <option value="custom" {{ $sizeKey === 'custom' ? 'selected' : '' }}>Other size</option>
         </select>
-    </div>
-    <div class="row" id="custom-size" style="{{ $sizeKey === 'custom' ? '' : 'display:none' }}">
-        <div class="group">
-            <label>Width</label>
-            <input type="number" step="0.01" min="1" name="width" value="{{ $width }}">
-        </div>
-        <div class="group">
-            <label>Height</label>
-            <input type="number" step="0.01" min="1" name="height" value="{{ $height }}">
-        </div>
-        <div class="group">
-            <label>Unit</label>
+    </label>
+    @if($sizeKey === 'custom')
+        <label>Width
+            <input type="number" name="width" value="{{ $width }}" min="1" step="0.01">
+        </label>
+        <label>Height
+            <input type="number" name="height" value="{{ $height }}" min="1" step="0.01">
+        </label>
+        <label>Unit
             <select name="unit">
-                <option value="in" @selected($unit === 'in')>in</option>
-                <option value="mm" @selected($unit === 'mm')>mm</option>
-                <option value="cm" @selected($unit === 'cm')>cm</option>
+                @foreach(['in', 'mm', 'cm'] as $u)
+                    <option value="{{ $u }}" {{ $unit === $u ? 'selected' : '' }}>{{ $u }}</option>
+                @endforeach
             </select>
-        </div>
-        <button type="submit" style="background:#2563eb;">Apply size</button>
-    </div>
-    <div class="row" style="margin-left:auto;">
-        <button type="button" onclick="window.print()">Print packing slip</button>
-        <a class="btn ghost" href="{{ $backUrl ?? route('delivery.show', $parcel->id) }}">← Back</a>
-    </div>
+        </label>
+        <button type="submit">Apply</button>
+    @else
+        <label>Direction
+            <select name="orientation" onchange="this.form.submit()">
+                <option value="portrait" {{ $landscape ? '' : 'selected' }}>Upright</option>
+                <option value="landscape" {{ $landscape ? 'selected' : '' }}>Sideways</option>
+            </select>
+        </label>
+    @endif
+    <span style="flex:1;"></span>
+    <a href="{{ $backUrl }}">Back</a>
+    <button type="button" class="print" onclick="window.print()">Print</button>
 </form>
 
 <div class="stage">
-    <div class="slip {{ $orientation === 'landscape' ? 'landscape' : 'portrait' }}">
-        <div class="hdr">
-            <div class="hdr-logo">
-                @if($letterheadUrl)
-                    <img src="{{ $letterheadUrl }}" alt="Letterhead">
-                @else
-                    <strong>{{ config('app.name', 'PrintWorks') }}</strong>
-                @endif
-            </div>
-            <div class="hdr-waybill">Waybill ID : {{ $waybill }}</div>
-        </div>
-
-        <div class="body-cols">
-            <div class="sec">
-                <h3>Recipient Details</h3>
-                <div class="line"><strong>Name:</strong> {{ $parcel->recipient_name }}</div>
-                <div class="line"><strong>Address:</strong> {!! nl2br(e($recipientAddress)) !!}</div>
-                <div class="line"><strong>Contact No:</strong> {{ $parcel->recipient_contact_1 }}@if($parcel->recipient_contact_2) / {{ $parcel->recipient_contact_2 }}@endif</div>
-                @if($parcel->recipient_city)
-                    <div class="line"><strong>City:</strong> {{ $parcel->recipient_city }}</div>
-                @endif
-            </div>
-
-            <div class="sec">
-                <h3>Pickup Details</h3>
-                <div class="line"><strong>Name:</strong> {{ $pickupName }}</div>
-                @if($pickupAddress !== '')
-                    <div class="line"><strong>Address:</strong> {{ $pickupAddress }}</div>
-                @endif
-                @if($pickupPhone !== '')
-                    <div class="line"><strong>Contact No:</strong> {{ $pickupPhone }}</div>
-                @endif
-                <div class="line"><strong>Weight:</strong> {{ $parcel->parcel_weight }}</div>
-                <div class="line"><strong>Order ID:</strong> {{ $orderNo }}</div>
-                <div class="line"><strong>Parcel Desc:</strong> {{ $parcel->parcel_description }}</div>
-                <div class="line"><strong>Courier:</strong> {{ \App\DeliveryParcel::COURIER_NAME }}</div>
+    <div class="slip {{ $short ? 'side' : '' }}">
+        <div class="top">
+            @if($logo)
+                <img src="{{ $logo }}" alt="{{ $sender['name'] }}" class="logo {{ $brand }}">
+            @else
+                <strong>{{ $sender['name'] }}</strong>
+            @endif
+            <div class="ref">
+                Invoice<b>{{ $orderNo ?: '—' }}</b>
+                {{ optional($parcel->created_at)->format('d M Y') ?: date('d M Y') }}
             </div>
         </div>
 
-        <div class="foot">
-            <div class="cod">COD : {{ $cod }} LKR</div>
-
-            <div class="qr-wrap">
-                <img src="data:image/png;base64,{{ DNS2D::getBarcodePNG($trackUrl, 'QRCODE', 6, 6) }}" alt="Tracking QR">
-                <div class="code-label">Scan to track</div>
+        <div class="main">
+            <div>
+                <div class="to">
+                    <h2>Deliver to</h2>
+                    <div class="name">{{ $parcel->recipient_name }}</div>
+                    <div class="addr">{!! nl2br(e($parcel->recipient_address ?: 'No address')) !!}</div>
+                    @if($parcel->recipient_city)
+                        <div class="city">{{ $parcel->recipient_city }}</div>
+                    @endif
+                    <div class="tel">{{ implode(' / ', array_filter([$parcel->recipient_contact_1, $parcel->recipient_contact_2])) ?: 'No phone' }}</div>
+                </div>
+                <div class="from">
+                    <h2>From</h2>
+                    <strong>{{ $sender['name'] }}</strong>, {{ $sender['address'] }}<br>
+                    {{ implode(' · ', array_filter([$sender['phone'], $sender['email'] ?? ''])) }}
+                </div>
             </div>
 
-            <div class="bc-wrap">
-                <img src="data:image/png;base64,{{ DNS1D::getBarcodePNG($waybill, 'C128', 2, 60) }}" alt="Waybill barcode">
-                <div class="code-label">{{ $waybill }}</div>
+            <div style="display:flex;flex-direction:column;flex:1;min-height:0;">
+                <div class="items">
+                    <h2>Items{{ $parcel->parcel_weight ? ' · '.$parcel->parcel_weight.' kg' : '' }}</h2>
+                    @forelse($items->take($maxItems) as $line)
+                        <div>
+                            <span>{{ optional($line->product)->name ?: 'Item' }}</span>
+                            <span>{{ $qty($line->quantity) }} {{ optional($line->sub_unit)->short_name ?: optional(optional($line->product)->unit)->short_name }}</span>
+                        </div>
+                    @empty
+                        <div><span>{{ $parcel->parcel_description }}</span><span></span></div>
+                    @endforelse
+                    @if($items->count() > $maxItems)
+                        <div><span>and {{ $items->count() - $maxItems }} more on the invoice</span><span></span></div>
+                    @endif
+                </div>
+
+                <div class="cod">
+                    @if($cod > 0)
+                        <span>Collect cash (COD)</span><b>Rs. {{ number_format($cod, 2) }}</b>
+                    @else
+                        <span>Nothing to collect</span><b>PAID</b>
+                    @endif
+                </div>
+
+                <div class="codes">
+                    <div class="bc">
+                        @if($code !== '')
+                            <img src="data:image/png;base64,{{ DNS1D::getBarcodePNG($code, 'C128', 2, 60) }}" alt="Barcode">
+                        @endif
+                        <b>{{ $sent ? $code : 'No Fardar waybill yet' }}</b>
+                        @if($sent)
+                            <div>{{ \App\DeliveryParcel::COURIER_NAME }}</div>
+                        @endif
+                    </div>
+                    @if($trackUrl)
+                        <div class="qr">
+                            <img src="data:image/png;base64,{{ DNS2D::getBarcodePNG($trackUrl, 'QRCODE', 6, 6) }}" alt="QR code">
+                            {{ $sent ? 'Track parcel' : 'View invoice' }}
+                        </div>
+                    @endif
+                </div>
             </div>
         </div>
     </div>
 </div>
-
-<script>
-function toggleCustom(v) {
-    var el = document.getElementById('custom-size');
-    if (el) el.style.display = (v === 'custom') ? '' : 'none';
-}
-</script>
 </body>
 </html>
