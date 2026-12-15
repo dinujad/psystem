@@ -149,7 +149,7 @@
                     <tr>
                         <td>15</td>
                         <td>@lang('lang_v1.payment_account') <small class="text-muted">(@lang('lang_v1.optional'))</small></td>
-                        <td></td>
+                        <td>@lang('expense.paid_from_import_help')</td>
                     </tr>
                     <tr>
                         <td>16</td>

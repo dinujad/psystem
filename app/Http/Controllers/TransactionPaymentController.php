@@ -6,6 +6,7 @@ use App\Contact;
 use App\Events\TransactionPaymentAdded;
 use App\Events\TransactionPaymentUpdated;
 use App\Exceptions\AdvanceBalanceNotAvailable;
+use App\Services\PaidFrom;
 use App\Services\QuotationSmsNotifier;
 use App\Transaction;
 use App\TransactionPayment;
@@ -99,6 +100,17 @@ class TransactionPaymentController extends Controller
                     $prefix_type = 'sell_payment';
                 } elseif (in_array($transaction->type, ['expense', 'expense_refund'])) {
                     $prefix_type = 'expense_payment';
+                }
+
+                if (in_array($transaction->type, PaidFrom::TYPES)) {
+                    //The bank / cash account this is debited from
+                    [$account_id, $account_error] = app(PaidFrom::class)->resolve(
+                        (int) $business_id, $transaction->location_id, $inputs['method'], $request->input('account_id')
+                    );
+                    if ($account_error) {
+                        return redirect()->back()->with(['status' => ['success' => false, 'msg' => $account_error]]);
+                    }
+                    $inputs['account_id'] = $account_id;
                 }
 
                 DB::beginTransaction();
@@ -281,6 +293,21 @@ class TransactionPaymentController extends Controller
 
             $payment = TransactionPayment::where('method', '!=', 'advance')->findOrFail($id);
 
+            $bill = Transaction::where('business_id', $business_id)
+                                ->whereIn('type', PaidFrom::TYPES)
+                                ->find($payment->transaction_id);
+            if (! empty($bill)) {
+                [$account_id, $account_error] = app(PaidFrom::class)->resolve(
+                    (int) $business_id, $bill->location_id, $inputs['method'], $request->input('account_id'), (int) $payment->account_id
+                );
+                if ($account_error) {
+                    return redirect()->back()->with(['status' => ['success' => false, 'msg' => $account_error]]);
+                }
+                if ($account_id) {
+                    $inputs['account_id'] = $account_id;
+                }
+            }
+
             if (! empty($request->input('denominations'))) {
                 $this->transactionUtil->updateCashDenominations($payment, $request->input('denominations'));
             }
@@ -307,6 +334,8 @@ class TransactionPaymentController extends Controller
             DB::beginTransaction();
 
             $payment->update($inputs);
+            //Raw material payments keep their own copy of the account, which is written back on every change.
+            \App\InventoryPurchasePayment::where('transaction_payment_id', $payment->id)->update(['account_id' => $payment->account_id]);
 
             //update payment status
             $payment_status = $this->transactionUtil->updatePaymentStatus($payment->transaction_id);
@@ -562,6 +591,15 @@ class TransactionPaymentController extends Controller
     {
         if (! (auth()->user()->can('sell.payments') || auth()->user()->can('purchase.payments'))) {
             abort(403, 'Unauthorized action.');
+        }
+
+        if ($request->input('due_payment_type') == 'purchase') {
+            [$account_id, $account_error] = app(PaidFrom::class)->resolve(
+                (int) request()->session()->get('business.id'), null, $request->input('method'), $request->input('account_id')
+            );
+            if ($account_error) {
+                return redirect()->back()->with(['status' => ['success' => false, 'msg' => $account_error]]);
+            }
         }
 
         try {

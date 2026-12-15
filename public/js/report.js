@@ -560,7 +560,7 @@ $(document).ready(function() {
             },
             columnDefs: [
                 {
-                    targets: 7,
+                    targets: 9,
                     orderable: false,
                     searchable: false,
                 },
@@ -572,6 +572,8 @@ $(document).ready(function() {
                 { data: 'location_name', name: 'bl.name' },
                 { data: 'payment_status', name: 'payment_status' },
                 { data: 'final_total', name: 'final_total' },
+                { data: 'payment_method', name: 'payment_method', orderable: false, searchable: false },
+                { data: 'paid_from', name: 'paid_from', orderable: false, searchable: false },
                 { data: 'expense_for', name: 'expense_for' },
                 { data: 'additional_notes', name: 'additional_notes' },
             ],

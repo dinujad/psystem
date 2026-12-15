@@ -351,9 +351,17 @@ class TransactionController extends Controller
         $business_id = request()->session()->get('user.business_id');
         \App\Utils\RawMaterialAccounting::backfill((int) $business_id);
         $this->accountingUtil->backfillUnmapped($business_id, 'purchase', request()->session()->get('user.id'));
-        $purchases = $this->transactionUtil->getListPurchases($business_id);
+        $paidFrom = app(\App\Services\PaidFrom::class);
+        $purchases = $this->transactionUtil->getListPurchases($business_id)->with([\App\Services\PaidFrom::COLUMNS]);
 
         return Datatables::of($purchases)
+                ->addColumn('payment_method', function ($row) use ($paidFrom, $business_id) {
+                    return $paidFrom->methodLabel($row->payment_lines, (int) $business_id);
+                })
+                ->addColumn('paid_from', function ($row) use ($paidFrom, $business_id) {
+                    return $paidFrom->label($row->payment_lines, (int) $business_id);
+                })
+                ->removeColumn('payment_lines')
                 ->addColumn('action', function ($row) {
                     $html = '';
 
@@ -418,6 +426,7 @@ class TransactionController extends Controller
         $business_id = request()->session()->get('user.business_id');
         $this->accountingUtil->backfillUnmapped($business_id, 'expense', request()->session()->get('user.id'));
         $expenses = $this->transactionUtil->getListExpenses($business_id);
+        $paidFrom = app(\App\Services\PaidFrom::class);
 
         return Datatables::of($expenses)
         ->addColumn(
@@ -440,6 +449,13 @@ class TransactionController extends Controller
                 return $html;
             })
         ->removeColumn('id')
+        ->removeColumn('payment_lines')
+        ->addColumn('payment_method', function ($row) use ($paidFrom, $business_id) {
+            return $paidFrom->methodLabel($row->payment_lines, (int) $business_id);
+        })
+        ->addColumn('paid_from', function ($row) use ($paidFrom, $business_id) {
+            return $paidFrom->label($row->payment_lines, (int) $business_id);
+        })
         ->editColumn(
             'final_total',
             '<span class="display_currency final-total" data-currency_symbol="true" data-orig-value="@if($type=="expense_refund"){{-1 * $final_total}}@else{{$final_total}}@endif">@if($type=="expense_refund") - @endif @format_currency($final_total)</span>'

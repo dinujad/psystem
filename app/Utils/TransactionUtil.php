@@ -5384,7 +5384,7 @@ class TransactionUtil extends Util
                 'c.name as contact_name',
                 'transactions.type'
             )
-            ->with(['recurring_parent'])
+            ->with(['recurring_parent', \App\Services\PaidFrom::COLUMNS])
             ->groupBy('transactions.id');
         return $expenses;
     }

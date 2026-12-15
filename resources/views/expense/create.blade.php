@@ -123,11 +123,12 @@
 	@include('expense.recur_expense_form_part')
 	@component('components.widget', ['class' => 'box-solid', 'id' => "payment_rows_div", 'title' => __('purchase.add_payment')])
 	<div class="payment_row">
-		@include('sale_pos.partials.payment_row_form', ['row_index' => 0, 'show_date' => true])
+		@include('sale_pos.partials.payment_row_form', ['row_index' => 0, 'show_date' => true, 'paid_from' => true])
 		<hr>
 		<div class="row">
 			<div class="col-sm-12">
 				<div class="pull-right">
+					<button type="button" class="btn btn-link btn-sm expense-pay-full">@lang('expense.pay_full_amount')</button>
 					<strong>@lang('purchase.payment_due'):</strong>
 					<span id="payment_due">{{@num_format(0)}}</span>
 				</div>
@@ -175,27 +176,6 @@
 	});
 	$('#is_refund').on('ifUnchecked', function(event){
 		$('#recur_expense_div').removeClass('hide');
-	});
-
-	$(document).on('change', '.payment_types_dropdown, #location_id', function(e) {
-	    var default_accounts = $('select#location_id').length ? 
-	                $('select#location_id')
-	                .find(':selected')
-	                .data('default_payment_accounts') : [];
-	    var payment_types_dropdown = $('.payment_types_dropdown');
-	    var payment_type = payment_types_dropdown.val();
-	    if (payment_type) {
-	        var default_account = default_accounts && default_accounts[payment_type]['account'] ? 
-	            default_accounts[payment_type]['account'] : '';
-	        var payment_row = payment_types_dropdown.closest('.payment_row');
-	        var row_index = payment_row.find('.payment_row_index').val();
-
-	        var account_dropdown = payment_row.find('select#account_' + row_index);
-	        if (account_dropdown.length && default_accounts) {
-	            account_dropdown.val(default_account);
-	            account_dropdown.change();
-	        }
-	    }
 	});
 </script>
 @endsection

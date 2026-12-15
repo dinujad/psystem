@@ -20,7 +20,9 @@
                         <th>@lang('sale.payment_status')</th>
                         <th>@lang('product.tax')</th>
                         <th>@lang('sale.total_amount')</th>
-                        <th>@lang('purchase.payment_due')
+                        <th>@lang('purchase.payment_due')</th>
+                        <th>@lang('lang_v1.payment_method')</th>
+                        <th>@lang('expense.paid_from_short')</th>
                         <th>@lang('expense.expense_for')</th>
                         <th>@lang('contact.contact')</th>
                         <th>@lang('expense.expense_note')</th>

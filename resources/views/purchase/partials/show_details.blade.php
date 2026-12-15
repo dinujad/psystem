@@ -271,6 +271,7 @@
             <th>{{ __('purchase.ref_no') }}</th>
             <th>{{ __('sale.amount') }}</th>
             <th>{{ __('sale.payment_mode') }}</th>
+            <th class="no-print">{{ __('expense.paid_from_short') }}</th>
             <th>{{ __('sale.payment_note') }}</th>
           </tr>
           @php
@@ -286,6 +287,7 @@
               <td>{{ $payment_line->payment_ref_no }}</td>
               <td><span class="display_currency" data-currency_symbol="true">{{ $payment_line->amount }}</span></td>
               <td>{{ $payment_methods[$payment_line->method] ?? '' }}</td>
+              <td class="no-print">{{ app(\App\Services\PaidFrom::class)->label([$payment_line], (int) $purchase->business_id) }}</td>
               <td>@if($payment_line->note) 
                 {{ ucfirst($payment_line->note) }}
                 @else
@@ -295,7 +297,7 @@
             </tr>
             @empty
             <tr>
-              <td colspan="5" class="text-center">
+              <td colspan="7" class="text-center">
                 @lang('purchase.no_payments')
               </td>
             </tr>

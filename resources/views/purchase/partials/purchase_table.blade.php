@@ -15,6 +15,8 @@
             
             <th>@lang('purchase.payment_due') &nbsp;&nbsp;<i class="fa fa-info-circle text-info no-print" data-toggle="tooltip" data-placement="bottom" data-html="true" data-original-title="{{ __('messages.purchase_due_tooltip')}}" aria-hidden="true"></i></th>
            
+            <th>@lang('lang_v1.payment_method')</th>
+            <th>@lang('expense.paid_from_short')</th>
             <th>{{ $custom_labels['purchase']['custom_field_1'] ?? '' }}</th>
             <th>{{ $custom_labels['purchase']['custom_field_2'] ?? '' }}</th>
             <th>{{ $custom_labels['purchase']['custom_field_3'] ?? '' }}</th>
@@ -31,6 +33,8 @@
             <td class="text-left"><small>@lang('report.purchase_due') - <span class="footer_total_due"></span><br>
             @lang('lang_v1.purchase_return') - <span class="footer_total_purchase_return_due"></span>
             </small></td>
+            <td></td>
+            <td></td>
             <td></td>
         </tr>
     </tfoot>

@@ -1546,6 +1546,8 @@ $(document).ready(function() {
                 d.expense_category_id = $('select#expense_category_id').val();
                 d.expense_sub_category_id = $('select#expense_sub_category_id_filter').val();
                 d.payment_status = $('select#expense_payment_status').val();
+                d.paid_from = $('select#expense_paid_from').val();
+                d.payment_method = $('select#expense_payment_method').val();
                 d.start_date = $('input#expense_date_range')
                     .data('daterangepicker')
                     .startDate.format('YYYY-MM-DD');
@@ -1566,6 +1568,8 @@ $(document).ready(function() {
             { data: 'tax', name: 'tr.name' },
             { data: 'final_total', name: 'final_total' },
             { data: 'payment_due', name: 'payment_due' },
+            { data: 'payment_method', name: 'payment_method', orderable: false, searchable: false },
+            { data: 'paid_from', name: 'paid_from', orderable: false, searchable: false },
             { data: 'expense_for', name: 'expense_for' },
             { data: 'contact_name', name: 'c.name' },
             { data: 'additional_notes', name: 'additional_notes' },
@@ -1589,8 +1593,9 @@ $(document).ready(function() {
         },
     });
 
-    $('select#location_id, select#expense_for, select#created_by, select#select#expense_contact_filter, \
+    $('select#location_id, select#expense_for, select#created_by, select#expense_contact_filter, \
         select#expense_category_id, select#expense_payment_status, \
+        select#expense_paid_from, select#expense_payment_method, \
         select#expense_sub_category_id_filter').on(
         'change',
         function() {
@@ -2859,6 +2864,112 @@ $(document).on('click', '.delete-media', function () {
             });
         }
     });
+});
+
+// Expense and purchase payments: which bank / cash account the money leaves (box: expense/_paid_from.blade.php)
+function expense_paid_from($box, changed) {
+    var $form = $box.closest('form, .paid-from-root');
+    var $account = $form.find('select[name="account_id"], select[name="payment[0][account_id]"]').first();
+    var method = $form.find($box.data('method')).first().val();
+    method = method == 'bank' ? 'bank_transfer' : method;
+    if (!$account.length) {
+        return;
+    }
+
+    if (method == 'advance') {
+        $account.prop('required', false);
+        $box.hide();
+        return;
+    }
+
+    // On a new expense or purchase, start from the account set for this method at the location.
+    if ($box.data('set-default') == 1 && (changed == 'method' || changed == 'location' || (changed == 'start' && !$account.val()))) {
+        var defaults = $form.find('select[name="location_id"] option:selected').data('default_payment_accounts') || $box.data('defaults');
+        var preset = defaults && defaults[method] && defaults[method]['account'] ? defaults[method]['account'] : '';
+        if (preset && !$account.find('option[value="' + preset + '"]').length) {
+            preset = '';
+        }
+        if (preset || changed == 'method') {
+            $account.val(String(preset)).trigger('change.select2');
+        }
+    }
+
+    var accounts = $box.data('accounts') || {};
+    var amount = __read_number($form.find($box.data('amount')).first()) || 0;
+    var account = accounts[$account.val()];
+    var refund = $box.data('refund') == 1 || $form.find('#is_refund').is(':checked');
+    var escape_text = function(text) {
+        return $('<span>').text(text).html();
+    };
+    var fill = function(text, values) {
+        return escape_text(text).replace(/:(amount|account|before|after)/g, function(match, key) {
+            return values[key] === undefined ? match : values[key];
+        });
+    };
+    var html = '';
+    var bad = false;
+
+    $account.prop('required', amount > 0);
+    if (amount <= 0) {
+        html = escape_text($box.data('text-due'));
+    } else if (!$account.val()) {
+        html = escape_text($box.data('text-choose'));
+        bad = true;
+    } else if (account) {
+        var later = method == 'cheque' && $box.data('text-cheque');
+        html = fill(later || $box.data(refund ? 'text-in' : 'text-out'), {
+            amount: '<strong>' + __currency_trans_from_en(amount, true) + '</strong>',
+            account: '<strong>' + escape_text(account.name) + '</strong>',
+        });
+        if (account.balance !== null && $box.data('editing') != 1 && !later) {
+            var after = account.balance + (refund ? amount : -amount);
+            html += '<br>' + fill($box.data('text-balance'), {
+                before: __currency_trans_from_en(account.balance, true),
+                after: __currency_trans_from_en(after, true),
+            });
+            if (after < 0 && !refund) {
+                html += '<br>' + escape_text($box.data('text-low'));
+                bad = true;
+            }
+        }
+    }
+
+    $box.html(html).toggle(html !== '').css({
+        'border-color': bad ? '#d9822b' : '#d5dbe3',
+        background: bad ? '#fff6ea' : '#f6f8fb',
+    });
+}
+
+$(document).on('change ifChanged', 'form, .paid-from-root', function(e) {
+    var $box = $(this).find('.paid-from-box');
+    if ($box.length) {
+        var changed = '';
+        if ($(e.target).is($box.data('method'))) {
+            changed = 'method';
+        } else if ($(e.target).attr('name') == 'location_id') {
+            changed = 'location';
+        }
+        expense_paid_from($box, changed);
+    }
+});
+
+$(document).on('shown.bs.modal', '.modal', function() {
+    $(this).find('.paid-from-box').each(function() {
+        expense_paid_from($(this), 'start');
+    });
+});
+
+$(document).ready(function() {
+    $('.paid-from-box').each(function() {
+        expense_paid_from($(this), 'start');
+    });
+});
+
+$(document).on('click', '.expense-pay-full', function() {
+    var $form = $(this).closest('form');
+    var $amount = $form.find('input.payment-amount').first();
+    __write_number($amount, __read_number($form.find('input[name="final_total"]')) || 0);
+    $amount.trigger('change');
 });
 
 $(document).on('change', 'input#expense_final_total, #add_expense_modal_form .payment-amount', function() {

@@ -2843,6 +2843,10 @@ $(document).on('click', '.service_modal_btn', function(e) {
 });
 
 $(document).on('change', '.payment_types_dropdown', function(e) {
+    // The expense form has its own location and accounts (expense_paid_from in app.js)
+    if ($(this).closest('#add_expense_modal_form').length) {
+        return;
+    }
     var default_accounts = $('select#select_location_id').length ? 
                 $('select#select_location_id')
                 .find(':selected')

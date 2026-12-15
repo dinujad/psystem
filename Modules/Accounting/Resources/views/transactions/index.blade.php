@@ -236,6 +236,8 @@
                 { data: 'payment_status', name: 'payment_status' },
                 { data: 'final_total', name: 'final_total' },
                 { data: 'payment_due', name: 'payment_due', orderable: false, searchable: false },
+                { data: 'payment_method', name: 'payment_method', orderable: false, searchable: false },
+                { data: 'paid_from', name: 'paid_from', orderable: false, searchable: false },
                 { data: 'added_by', name: 'u.first_name' },
             ],
             fnDrawCallback: function(oSettings) {
@@ -302,6 +304,8 @@
             { data: 'tax', name: 'tr.name' },
             { data: 'final_total', name: 'final_total' },
             { data: 'payment_due', name: 'payment_due' },
+            { data: 'payment_method', name: 'payment_method', orderable: false, searchable: false },
+            { data: 'paid_from', name: 'paid_from', orderable: false, searchable: false },
             { data: 'expense_for', name: 'expense_for' },
             { data: 'contact_name', name: 'c.name' },
             { data: 'additional_notes', name: 'additional_notes' },

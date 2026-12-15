@@ -58,6 +58,18 @@
                                 <a href="{{ url('accounting/loans/' . $loanId) }}" class="btn btn-default">
                                     <i class="fa fa-university"></i> Managed from Loans ({{ $data->first()->reference }})
                                 </a>
+                            @elseif (in_array($data->first()->transaction_type, ['cheque_issue', 'cheque_payment']) && $data->first()->reversed == 0)
+                                <a href="{{ route('inventory.purchases.due_cheques', ['filter' => 'all']) }}" class="btn btn-default">
+                                    <i class="fa fa-money"></i> Managed from Purchase cheques ({{ $data->first()->reference }})
+                                </a>
+                            @elseif ($data->first()->transaction_type === 'cash_difference' && $data->first()->reversed == 0)
+                                <a href="{{ route('cashbook.day', substr($data->first()->date, 0, 10)) }}" class="btn btn-default">
+                                    <i class="fa fa-money"></i> Managed from the cashbook day
+                                </a>
+                            @elseif ($data->first()->transaction_type === 'staff_advance' && $data->first()->reversed == 0)
+                                <a href="{{ route('cashbook.index', ['book' => 'advances', 'period' => 'day', 'date' => substr($data->first()->date, 0, 10), 'type' => 'staff']) }}" class="btn btn-default">
+                                    <i class="fa fa-money"></i> Managed from Advance Cashbook ({{ $data->first()->reference }})
+                                </a>
                             @else
                                 <span class="text-danger">
                                     {{ trans_choice('accounting::lang.transaction', 1) }} {{ trans_choice('accounting::general.reversed', 1) }}

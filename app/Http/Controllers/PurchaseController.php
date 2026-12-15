@@ -105,7 +105,18 @@ class PurchaseController extends Controller
                 $purchases->where('transactions.created_by', request()->session()->get('user.id'));
             }
 
+            $paidFrom = app(\App\Services\PaidFrom::class);
+            $paidFrom->filter($purchases, request()->input('paid_from'), request()->input('payment_method'));
+            $purchases->with([\App\Services\PaidFrom::COLUMNS]);
+
             return Datatables::of($purchases)
+                ->addColumn('payment_method', function ($row) use ($paidFrom, $business_id) {
+                    return $paidFrom->methodLabel($row->payment_lines, (int) $business_id);
+                })
+                ->addColumn('paid_from', function ($row) use ($paidFrom, $business_id) {
+                    return $paidFrom->label($row->payment_lines, (int) $business_id);
+                })
+                ->removeColumn('payment_lines')
                 ->addColumn('action', function ($row) {
                     $html = '<div class="btn-group">
                             <button type="button" class="btn-modal tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline  tw-dw-btn-info tw-w-max dropdown-toggle" 
@@ -222,8 +233,11 @@ class PurchaseController extends Controller
         $suppliers = Contact::suppliersDropdown($business_id, false);
         $orderStatuses = $this->productUtil->orderStatuses();
 
+        $payment_types = $this->productUtil->payment_types(null, true, $business_id);
+        $accounts = app(\App\Services\PaidFrom::class)->filterOptions((int) $business_id);
+
         return view('purchase.index')
-            ->with(compact('business_locations', 'suppliers', 'orderStatuses'));
+            ->with(compact('business_locations', 'suppliers', 'orderStatuses', 'payment_types', 'accounts'));
     }
 
     /**
@@ -326,6 +340,17 @@ class PurchaseController extends Controller
                 'accounting_deposit_to' => 'nullable|integer',
                 'accounting_payment_account' => 'nullable|integer',
             ]);
+
+            //Every payment must name the bank / cash account it is debited from
+            [$payments, $account_error] = app(\App\Services\PaidFrom::class)->resolveAll(
+                (int) $business_id,
+                $request->input('location_id'),
+                (array) $request->input('payment', [])
+            );
+            if ($account_error) {
+                return redirect()->back()->withInput()->with('status', ['success' => 0, 'msg' => $account_error]);
+            }
+            $request->merge(['payment' => $payments]);
 
             $user_id = $request->session()->get('user.id');
             $enable_product_editing = $request->session()->get('business.enable_editing_product_from_purchase');

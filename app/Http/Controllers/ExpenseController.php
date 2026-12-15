@@ -8,6 +8,7 @@ use App\BusinessLocation;
 use App\Contact;
 use App\Events\ExpenseCreatedOrModified;
 use App\ExpenseCategory;
+use App\Services\PaidFrom;
 use App\TaxRate;
 use App\Transaction;
 use App\User;
@@ -98,7 +99,7 @@ class ExpenseController extends Controller
                             'c.supplier_business_name as supplier_business_name', 
                             'transactions.type'
                         )
-                        ->with(['recurring_parent'])
+                        ->with(['recurring_parent', PaidFrom::COLUMNS])
                         ->groupBy('transactions.id');
 
             //Add condition for expense for,used in sales representative expense report & list of expense
@@ -168,6 +169,10 @@ class ExpenseController extends Controller
                 }
             }
 
+            //Paid from account and payment method
+            $paidFrom = app(PaidFrom::class);
+            $paidFrom->filter($expenses, request()->get('paid_from'), request()->get('payment_method'));
+
             $is_admin = $this->moduleUtil->is_admin(auth()->user(), $business_id);
             if (! $is_admin && ! auth()->user()->can('all_expense.access')) {
                 $user_id = auth()->user()->id;
@@ -208,6 +213,13 @@ class ExpenseController extends Controller
                     </ul></div>'
                 )
                 ->removeColumn('id')
+                ->removeColumn('payment_lines')
+                ->addColumn('payment_method', function ($row) use ($paidFrom, $business_id) {
+                    return $paidFrom->methodLabel($row->payment_lines, (int) $business_id);
+                })
+                ->addColumn('paid_from', function ($row) use ($paidFrom, $business_id) {
+                    return $paidFrom->label($row->payment_lines, (int) $business_id);
+                })
                 ->editColumn(
                     'final_total',
                     '<span class="display_currency final-total" data-currency_symbol="true" data-orig-value="@if($type=="expense_refund"){{-1 * $final_total}}@else{{$final_total}}@endif">@if($type=="expense_refund") - @endif @format_currency($final_total)</span>'
@@ -296,8 +308,12 @@ class ExpenseController extends Controller
                         ->pluck('name', 'id')
                         ->toArray();
 
+        $payment_types = $this->transactionUtil->payment_types(null, false, $business_id);
+
+        $accounts = app(PaidFrom::class)->filterOptions((int) $business_id);
+
         return view('expense.index')
-            ->with(compact('categories', 'business_locations', 'users', 'contacts', 'sub_categories'));
+            ->with(compact('categories', 'business_locations', 'users', 'contacts', 'sub_categories', 'payment_types', 'accounts'));
     }
 
     /**
@@ -380,6 +396,19 @@ class ExpenseController extends Controller
             ]);
 
             $user_id = $request->session()->get('user.id');
+
+            //Every payment must name the bank / cash account it is debited from
+            [$payments, $error] = app(PaidFrom::class)->resolveAll(
+                (int) $business_id,
+                $request->input('location_id'),
+                (array) $request->input('payment', [])
+            );
+            if ($error) {
+                $output = ['success' => 0, 'msg' => $error];
+
+                return $request->ajax() ? $output : redirect()->back()->withInput()->with('status', $output);
+            }
+            $request->merge(['payment' => $payments]);
 
             DB::beginTransaction();
 
@@ -834,7 +863,12 @@ class ExpenseController extends Controller
                 $account_id = null;
                 if (!empty($account_number)) {
 
-                    $account = Account::where('account_number', $account_number)->where('business_id', $business_id)->first();
+                    $account = Account::where('business_id', $business_id)
+                        ->where(function ($q) use ($account_number) {
+                            $q->where('account_number', $account_number)->orWhere('name', $account_number);
+                        })
+                        ->orderByRaw('account_number = ? DESC', [$account_number])
+                        ->first();
                     if (!empty($account)) {
                         $account_id = $account->id;
                     } else {
@@ -843,6 +877,15 @@ class ExpenseController extends Controller
                         break;
                     }
                 }
+                [$account_id, $account_error] = app(PaidFrom::class)->resolve(
+                    (int) $business_id, $expense_array['location_id'], $payment_method, $account_id
+                );
+                if ($account_error) {
+                    $is_valid = false;
+                    $error_msg = $account_error." (row no. $row_no)";
+                    break;
+                }
+
                 $t_no = 0;
                 for ($i = 1; $i < 8; $i++) {
                     if ($payment_method == 'custom_pay_'.$i) {
@@ -851,14 +894,15 @@ class ExpenseController extends Controller
                     }
                 }
 
-                $payment[] = [
+                //One payment per row. (Appending here paid every earlier row again.)
+                $payment = [[
                     'amount' => $paid_amount,
                     'paid_on' => $paid_on,
                     'method' => $payment_method,
                     'account_id' => $account_id,
                     'note' =>  trim($value[15]),
                     "transaction_no_{$t_no}" => null
-                ];
+                ]];
                 $this->transactionUtil->createOrUpdatePaymentLines($transaction, $payment, null, null, false);
                 $this->transactionUtil->updatePaymentStatus($transaction->id, $transaction->final_total);
             }

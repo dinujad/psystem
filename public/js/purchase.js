@@ -578,6 +578,9 @@ $(document).ready(function() {
                     d.status = $('#purchase_list_filter_status').val();
                 }
 
+                d.paid_from = $('#purchase_list_filter_paid_from').val();
+                d.payment_method = $('#purchase_list_filter_payment_method').val();
+
                 var start = '';
                 var end = '';
                 if ($('#purchase_list_filter_date_range').val()) {
@@ -605,6 +608,8 @@ $(document).ready(function() {
             { data: 'payment_status', name: 'payment_status' },
             { data: 'final_total', name: 'final_total' },
             { data: 'payment_due', name: 'payment_due', orderable: false, searchable: false },
+            { data: 'payment_method', name: 'payment_method', orderable: false, searchable: false },
+            { data: 'paid_from', name: 'paid_from', orderable: false, searchable: false },
 
             { data: 'custom_field_1', name: 'transactions.custom_field_1', visible: typeof customFieldVisibility !== 'undefined' ? customFieldVisibility.custom_field_1 : false },
             { data: 'custom_field_2', name: 'transactions.custom_field_2', visible: typeof customFieldVisibility !== 'undefined' ? customFieldVisibility.custom_field_2 : false },
@@ -649,7 +654,7 @@ $(document).ready(function() {
         'change',
         '#purchase_list_filter_location_id, \
                     #purchase_list_filter_supplier_id, #purchase_list_filter_payment_status,\
-                     #purchase_list_filter_status',
+                     #purchase_list_filter_status, #purchase_list_filter_paid_from, #purchase_list_filter_payment_method',
         function() {
             purchase_table.ajax.reload();
         }

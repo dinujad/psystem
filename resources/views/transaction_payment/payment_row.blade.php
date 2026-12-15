@@ -1,3 +1,4 @@
+@php $paid_from = in_array($transaction->type, \App\Services\PaidFrom::TYPES); @endphp
 <div class="modal-dialog" role="document">
   <div class="modal-content">
 
@@ -152,7 +153,7 @@
         @if(!empty($accounts))
           <div class="col-md-6">
             <div class="form-group">
-              {!! Form::label("account_id" , __('lang_v1.payment_account') . ':') !!}
+              {!! Form::label("account_id" , ($paid_from ? __('expense.paid_from') : __('lang_v1.payment_account')) . ':') !!}
               <div class="input-group">
                 <span class="input-group-addon">
                   <i class="fas fa-money-bill-alt"></i>
@@ -171,6 +172,9 @@
           </div>
         </div>
         <div class="clearfix"></div>
+          @if($paid_from)
+            @include('expense._paid_from', ['is_refund' => $transaction->type == 'expense_refund', 'editing' => false])
+          @endif
           @include('transaction_payment.payment_type_details')
         <div class="col-md-12">
           <div class="form-group">

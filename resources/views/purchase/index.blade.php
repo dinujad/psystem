@@ -49,6 +49,20 @@
             </div>
             <div class="col-md-3">
                 <div class="form-group">
+                    {!! Form::label('purchase_list_filter_payment_method', __('lang_v1.payment_method') . ':') !!}
+                    {!! Form::select('purchase_list_filter_payment_method', $payment_types, null, ['class' => 'form-control select2', 'style' => 'width:100%', 'placeholder' => __('lang_v1.all')]) !!}
+                </div>
+            </div>
+            @if(! empty($accounts))
+                <div class="col-md-3">
+                    <div class="form-group">
+                        {!! Form::label('purchase_list_filter_paid_from', __('expense.paid_from') . ':') !!}
+                        {!! Form::select('purchase_list_filter_paid_from', $accounts, null, ['class' => 'form-control select2', 'style' => 'width:100%', 'placeholder' => __('lang_v1.all')]) !!}
+                    </div>
+                </div>
+            @endif
+            <div class="col-md-3">
+                <div class="form-group">
                     {!! Form::label('purchase_list_filter_payment_status', __('purchase.payment_status') . ':') !!}
                     {!! Form::select(
                         'purchase_list_filter_payment_status',

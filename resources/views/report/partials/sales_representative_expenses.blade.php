@@ -8,6 +8,8 @@
             <th>@lang('business.location')</th>
             <th>@lang('sale.payment_status')</th>
             <th>@lang('sale.total_amount')</th>
+            <th>@lang('lang_v1.payment_method')</th>
+            <th>@lang('expense.paid_from_short')</th>
             <th>@lang('expense.expense_for')</th>
             <th>@lang('expense.expense_note')</th>
         </tr>
@@ -17,7 +19,7 @@
             <td colspan="4"><strong>@lang('sale.total'):</strong></td>
             <td id="er_footer_payment_status_count"></td>
             <td><span class="display_currency" id="footer_expense_total" data-currency_symbol ="true"></span></td>
-            <td colspan="2"></td>
+            <td colspan="4"></td>
         </tr>
     </tfoot>
 </table>

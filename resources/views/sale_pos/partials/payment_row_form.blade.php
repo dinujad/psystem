@@ -122,7 +122,7 @@
 	@if(!empty($accounts))
 		<div class="{{$col_class}}">
 			<div class="form-group @if($readonly) hide @endif">
-				{!! Form::label("account_$row_index" , __('lang_v1.payment_account') . ':') !!}
+				{!! Form::label("account_$row_index" , (!empty($paid_from) ? __('expense.paid_from') : __('lang_v1.payment_account')) . ':') !!}
 				<div class="input-group">
 					<span class="input-group-addon">
 						<i class="fas fa-money-bill-alt"></i>
@@ -133,6 +133,9 @@
 		</div>
 	@endif
 	<div class="clearfix"></div>
+		@if(!empty($paid_from))
+			@include('expense._paid_from', ['set_default' => true])
+		@endif
 		@include('sale_pos.partials.payment_type_details')
 	<div class="col-md-12">
 		<div class="form-group">

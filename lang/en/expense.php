@@ -36,4 +36,18 @@ return [
     'import_expense' => 'Import expense',
     'date_format_instruction' => 'Expense date time format should be "Y-m-d H:i:s" (2020-07-15 17:45:32)',
 
+    'paid_from' => 'Paid from (bank / cash account)',
+    'paid_from_short' => 'Paid from',
+    'paid_from_not_set' => 'Not set',
+    'paid_to_account_number' => 'Payee bank account no. (paid to)',
+    'pay_full_amount' => 'Pay full amount now',
+    'paid_from_required' => 'Choose the bank or cash account this is paid from.',
+    'paid_from_not_allowed' => 'This account is closed or you cannot pay from it. Choose another bank or cash account.',
+    'paid_from_will_debit' => ':amount will be debited from :account automatically.',
+    'paid_from_will_credit' => ':amount will be added to :account automatically.',
+    'paid_from_balance_after' => 'Account balance: :before now, :after after this payment.',
+    'paid_from_low_balance' => 'This is more than the balance of the account.',
+    'paid_from_no_payment' => 'No payment entered. This will be saved as due.',
+    'paid_from_cheque_later' => 'Cheque of :amount from :account. It is debited when the cheque is marked paid.',
+    'paid_from_import_help' => 'Number or name of the bank / cash account it is paid from. If empty, the default account of the location for that payment method is used.',
 ];

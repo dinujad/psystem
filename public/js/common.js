@@ -266,6 +266,15 @@ $(document).ready(function () {
             columns: ':visible',
         },
         footer: true,
+        customize: function(doc) {
+            // These lists are too wide for a portrait page: columns at the end were cut off.
+            if ($('#expense_table, #purchase_table, #rmp_table').length) {
+                doc.pageSize = 'A3';
+                doc.pageOrientation = 'landscape';
+                doc.defaultStyle.fontSize = 8;
+                doc.styles.tableHeader.fontSize = 9;
+            }
+        },
     };
 
     if (non_utf8_languages.indexOf(app_locale) == -1) {

@@ -56,8 +56,8 @@
 <div class="payment_details_div @if( $payment_line->method !== 'bank_transfer' ) {{ 'hide' }} @endif" data-type="bank_transfer" >
 	<div class="col-md-12">
 		<div class="form-group">
-			{!! Form::label("bank_account_number",__('lang_v1.bank_account_number')) !!}
-			{!! Form::text( "bank_account_number", $payment_line->bank_account_number, ['class' => 'form-control', 'placeholder' => __('lang_v1.bank_account_number')]); !!}
+			{!! Form::label("bank_account_number", !empty($paid_from) ? __('expense.paid_to_account_number') : __('lang_v1.bank_account_number')) !!}
+			{!! Form::text( "bank_account_number", $payment_line->bank_account_number, ['class' => 'form-control', 'placeholder' => !empty($paid_from) ? __('expense.paid_to_account_number') : __('lang_v1.bank_account_number')]); !!}
 		</div>
 	</div>
 </div>

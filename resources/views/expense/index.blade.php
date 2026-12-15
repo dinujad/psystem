@@ -70,6 +70,20 @@
                         {!! Form::select('expense_payment_status', ['paid' => __('lang_v1.paid'), 'due' => __('lang_v1.due'), 'partial' => __('lang_v1.partial')], null, ['class' => 'form-control select2', 'style' => 'width:100%', 'placeholder' => __('lang_v1.all')]); !!}
                     </div>
                 </div>
+                <div class="col-md-3">
+                    <div class="form-group">
+                        {!! Form::label('expense_payment_method', __('lang_v1.payment_method') . ':') !!}
+                        {!! Form::select('expense_payment_method', $payment_types, null, ['class' => 'form-control select2', 'style' => 'width:100%', 'placeholder' => __('lang_v1.all')]); !!}
+                    </div>
+                </div>
+                @if(! empty($accounts))
+                    <div class="col-md-3">
+                        <div class="form-group">
+                            {!! Form::label('expense_paid_from', __('expense.paid_from') . ':') !!}
+                            {!! Form::select('expense_paid_from', $accounts, null, ['class' => 'form-control select2', 'style' => 'width:100%', 'placeholder' => __('lang_v1.all')]); !!}
+                        </div>
+                    </div>
+                @endif
             @endcomponent
         </div>
     </div>
@@ -118,7 +132,9 @@
                                 <th>@lang('sale.payment_status')</th>
                                 <th>@lang('product.tax')</th>
                                 <th>@lang('sale.total_amount')</th>
-                                <th>@lang('purchase.payment_due')
+                                <th>@lang('purchase.payment_due')</th>
+                                <th>@lang('lang_v1.payment_method')</th>
+                                <th>@lang('expense.paid_from_short')</th>
                                 <th>@lang('expense.expense_for')</th>
                                 <th>@lang('contact.contact')</th>
                                 <th>@lang('expense.expense_note')</th>
@@ -132,7 +148,7 @@
                                 <td></td>
                                 <td class="footer_expense_total"></td>
                                 <td class="footer_total_due"></td>
-                                <td colspan="4"></td>
+                                <td colspan="6"></td>
                             </tr>
                         </tfoot>
                     </table>

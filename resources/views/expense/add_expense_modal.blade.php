@@ -92,11 +92,12 @@
 
             <div class="payment_row">
                 <h4>@lang('purchase.add_payment'):</h4>
-                @include('sale_pos.partials.payment_row_form', ['row_index' => 0, 'show_date' => true])
+                @include('sale_pos.partials.payment_row_form', ['row_index' => 0, 'show_date' => true, 'paid_from' => true])
                 <hr>
                 <div class="row">
                     <div class="col-sm-12">
                         <div class="pull-right">
+                            <button type="button" class="btn btn-link btn-sm expense-pay-full">@lang('expense.pay_full_amount')</button>
                             <strong>@lang('purchase.payment_due'):</strong>
                             <span id="expense_payment_due">{{@num_format(0)}}</span>
                         </div>

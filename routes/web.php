@@ -687,12 +687,38 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::post('/purchases/{purchase}/receive', [\App\Http\Controllers\InventoryPurchaseController::class, 'markReceived'])->name('purchases.receive');
     });
 
+    // ── Cashbook ─────────────────────────────────────────────────────────────
+    Route::prefix('cashbook')->name('cashbook.')->group(function () {
+        Route::get('/day/{date?}', [\App\Http\Controllers\CashbookDayController::class, 'show'])->where('date', '\d{4}-\d{2}-\d{2}')->name('day');
+        Route::get('/report', [\App\Http\Controllers\CashbookDayController::class, 'report'])->name('report');
+        Route::post('/day/cash-accounts', [\App\Http\Controllers\CashbookDayController::class, 'setCashAccounts'])->name('day.cash_accounts');
+        Route::post('/day/start', [\App\Http\Controllers\CashbookDayController::class, 'start'])->name('day.start');
+        Route::post('/day/transfer', [\App\Http\Controllers\CashbookDayController::class, 'transfer'])->name('day.transfer');
+        Route::post('/day/{id}/end', [\App\Http\Controllers\CashbookDayController::class, 'end'])->whereNumber('id')->name('day.end');
+        Route::post('/day/{id}/reopen', [\App\Http\Controllers\CashbookDayController::class, 'reopen'])->whereNumber('id')->name('day.reopen');
+        Route::post('/day/{id}/cancel-start', [\App\Http\Controllers\CashbookDayController::class, 'cancelStart'])->whereNumber('id')->name('day.cancel_start');
+        Route::post('/day/payments/{id}/account', [\App\Http\Controllers\CashbookDayController::class, 'assignAccount'])->whereNumber('id')->name('day.assign');
+        Route::post('/payments/account', [\App\Http\Controllers\CashbookDayController::class, 'assignMany'])->name('assign');
+        Route::post('/petty/account', [\App\Http\Controllers\CashbookController::class, 'setPettyAccount'])->name('petty.account');
+        Route::post('/petty/top-up', [\App\Http\Controllers\CashbookController::class, 'topUpPetty'])->name('petty.top_up');
+        Route::post('/petty/expense', [\App\Http\Controllers\CashbookController::class, 'addPettyExpense'])->name('petty.expense');
+        Route::post('/staff-advances', [\App\Http\Controllers\CashbookController::class, 'addStaffAdvance'])->name('staff.store');
+        Route::post('/staff-advances/{id}/delete', [\App\Http\Controllers\CashbookController::class, 'deleteStaffAdvance'])->whereNumber('id')->name('staff.delete');
+        Route::post('/jobs/link', [\App\Http\Controllers\CashbookController::class, 'linkJob'])->name('jobs.link');
+        Route::post('/jobs/{id}/unlink', [\App\Http\Controllers\CashbookController::class, 'unlinkJob'])->whereNumber('id')->name('jobs.unlink');
+        Route::get('/{book?}', [\App\Http\Controllers\CashbookController::class, 'index'])
+            ->where('book', implode('|', array_keys(\App\Services\CashBook::BOOKS)))->name('index');
+    });
+
     // ── Delivery (Fardar Express) ────────────────────────────────────────────
     Route::prefix('delivery')->name('delivery.')->group(function () {
         Route::get('/', [\App\Http\Controllers\DeliveryController::class, 'index'])->name('index');
         Route::get('/create', [\App\Http\Controllers\DeliveryController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\DeliveryController::class, 'store'])->name('store');
         Route::get('/sales/search', [\App\Http\Controllers\DeliveryController::class, 'searchSales'])->name('sales.search');
+        Route::get('/quote', [\App\Http\Controllers\DeliveryController::class, 'quote'])->name('quote');
+        Route::get('/settings', [\App\Http\Controllers\DeliveryController::class, 'settings'])->name('settings');
+        Route::post('/settings', [\App\Http\Controllers\DeliveryController::class, 'saveSettings'])->name('settings.save');
         Route::get('/sale/{transactionId}/packing-slip', [\App\Http\Controllers\DeliveryController::class, 'packingSlipForSale'])
             ->name('sale_packing_slip')
             ->whereNumber('transactionId');
@@ -716,9 +742,6 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::post('/team/head', [\App\Http\Controllers\ProductionController::class, 'setTeamHead'])->name('team.head');
         Route::delete('/team/{assignment}', [\App\Http\Controllers\ProductionController::class, 'removeTeamMember'])->name('team.remove');
         Route::get('/create', [\App\Http\Controllers\ProductionController::class, 'create'])->name('create');
-        Route::get('/quote', [\App\Http\Controllers\DeliveryController::class, 'quote'])->name('quote');
-        Route::get('/settings', [\App\Http\Controllers\DeliveryController::class, 'settings'])->name('settings');
-        Route::post('/settings', [\App\Http\Controllers\DeliveryController::class, 'saveSettings'])->name('settings.save');
         Route::get('/start-job', [\App\Http\Controllers\ProductionController::class, 'startJobForm'])->name('start-job');
         Route::post('/start-job', [\App\Http\Controllers\ProductionController::class, 'startJobStore'])->name('start-job.store');
         Route::get('/start-job/whatsapp-search', [\App\Http\Controllers\ProductionController::class, 'searchWhatsappChats'])->name('start-job.whatsapp-search');
