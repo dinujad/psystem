@@ -30,6 +30,8 @@
 .pjobs-tab.active .badge { background: rgba(255,255,255,.25); color: #fff; }
 .pjobs-tab.active.all       { background: #4f46e5; border-color: #4f46e5; }
 .pjobs-tab.active.ongoing   { background: #2563eb; border-color: #2563eb; }
+.pjobs-tab.active.hold      { background: #92400e; border-color: #92400e; }
+.pjobs-tab.active.cancelled { background: #4b5563; border-color: #4b5563; }
 .pjobs-tab.active.completed { background: #16a34a; border-color: #16a34a; }
 .pjobs-done-badge { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:700; color:#16a34a; }
 .pjobs-convert { font-size:12px; font-weight:700; color:#fff; background:#16a34a; border:none; padding:5px 12px; border-radius:8px; cursor:pointer; }
@@ -69,6 +71,14 @@
         <a href="{{ route('production.jobs', ['status' => 'completed', 'q' => $search, 'stage' => $stage]) }}"
            class="pjobs-tab completed {{ $status === 'completed' ? 'active' : '' }}">
             ✅ Completed <span class="badge">{{ $statusCounts['completed'] }}</span>
+        </a>
+        <a href="{{ route('production.jobs', ['status' => 'hold', 'q' => $search, 'stage' => $stage]) }}"
+           class="pjobs-tab hold {{ $status === 'hold' ? 'active' : '' }}">
+            On hold <span class="badge">{{ $statusCounts['hold'] }}</span>
+        </a>
+        <a href="{{ route('production.jobs', ['status' => 'cancelled', 'q' => $search, 'stage' => $stage]) }}"
+           class="pjobs-tab cancelled {{ $status === 'cancelled' ? 'active' : '' }}">
+            Cancelled <span class="badge">{{ $statusCounts['cancelled'] }}</span>
         </a>
     </div>
 
@@ -122,9 +132,12 @@
                         @else
                         <span class="pjobs-stage" style="background:{{ $sc }}22;color:{{ $sc }};">{{ $sl }}</span>
                         @endif
+                        @if($job->status !== 'active')
+                        <span class="pjobs-stage" style="background:{{ $job->status === 'hold' ? '#fef3c7;color:#78350f' : '#e5e7eb;color:#374151' }};">{{ $job->status === 'hold' ? 'On hold' : 'Cancelled' }}</span>
+                        @endif
                     </td>
                     <td>{{ ucfirst($job->priority) }}</td>
-                    <td>{{ $job->due_date ? $job->due_date->format('d M Y') : '—' }}</td>
+                    <td @if($job->isOverdue()) style="color:#b91c1c;font-weight:700;" @endif>{{ $job->due_date ? $job->due_date->format('d M Y') : '—' }}</td>
                     @if($canViewCosts ?? false)
                     @php $jc = $jobCosts[$job->id] ?? null; @endphp
                     <td>

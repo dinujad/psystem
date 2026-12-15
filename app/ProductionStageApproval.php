@@ -12,6 +12,7 @@ class ProductionStageApproval extends Model
         'job_id',
         'from_stage',
         'to_stage',
+        'type',
         'status',
         'requested_by',
         'notes',

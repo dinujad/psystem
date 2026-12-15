@@ -23,6 +23,9 @@ class Kernel extends ConsoleKernel
             ->everyFiveMinutes()
             ->withoutOverlapping();
 
+        // To-do and production job reminders.
+        $schedule->command('work:reminders')->everyFiveMinutes()->withoutOverlapping(30);
+
         if ($env === 'live') {
             //Scheduling backup, specify the time when the backup will get cleaned & time when it will run.
             

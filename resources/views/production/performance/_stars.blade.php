@@ -1,0 +1,1 @@
+@if($value)<span class="pp-stars" aria-label="{{ round($value, 1) }} of 5">@for($i = 1; $i <= 5; $i++){!! $i <= round($value) ? '★' : '<em>★</em>' !!}@endfor</span> <small>{{ round($value, 1) }}{{ isset($count) ? ' ('.$count.')' : '' }}</small>@else<small>Not rated</small>@endif

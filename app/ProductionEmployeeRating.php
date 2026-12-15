@@ -10,11 +10,12 @@ class ProductionEmployeeRating extends Model
 
     protected $fillable = [
         'job_id', 'rated_user_id', 'rated_stage', 'rater_stage',
-        'rated_by', 'rating', 'comment',
+        'rated_by', 'rating', 'comment', 'is_final',
     ];
 
     protected $casts = [
         'rating' => 'integer',
+        'is_final' => 'boolean',
     ];
 
     public function job()

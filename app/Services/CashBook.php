@@ -467,9 +467,10 @@ class CashBook
 
         $in = $this->marks($saleIds);
         $doneOn = [];
-        foreach (DB::select("SELECT j.sale_id, j.current_stage, j.updated_at,
+        foreach (DB::select("SELECT COALESCE(j.sale_id, m.sale_id) AS sale_id, j.current_stage, j.updated_at,
                 (SELECT MAX(s.completed_at) FROM production_job_stages s WHERE s.job_id = j.id) AS completed_at
-            FROM production_jobs j WHERE j.sale_id IN ($in)", $saleIds) as $job) {
+            FROM production_jobs j LEFT JOIN production_jobs m ON m.id = j.parent_job_id
+            WHERE COALESCE(j.sale_id, m.sale_id) IN ($in) AND j.status <> 'cancelled'", $saleIds) as $job) {
             // Several jobs for one invoice: finished when the last one is.
             $date = $job->current_stage === 'completed' ? ($job->completed_at ?: $job->updated_at) : '9999-12-31';
             $doneOn[$job->sale_id] = max($doneOn[$job->sale_id] ?? '', $date);

@@ -106,6 +106,7 @@ body.theme-admin-pro .et-modal-ov textarea {
 .et-section-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
 .et-task.status-overdue{background:#fef2f2;border-color:#fca5a5}
 .et-task.status-in_progress{background:#eff6ff;border-color:#93c5fd}
+.et-task.status-paused{background:#fffbeb;border-color:#fcd34d}
 .et-task.status-completed.tier-super{background:#f0fdf4;border-color:#86efac}
 .et-task.status-completed.tier-great{background:#fefce8;border-color:#fde047}
 .et-task-actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
@@ -175,7 +176,7 @@ body.theme-admin-pro .et-modal-ov textarea {
                 @endforeach
             </select>
         </form>
-        <form method="POST" action="{{ route('employee-todos.copy-week') }}" onsubmit="return confirm('Copy all tasks from previous week? Status will reset to pending.');">
+        <form method="POST" action="{{ route('employee-todos.copy-week') }}" onsubmit="return confirm('Add the tasks of the previous week? The tasks already in this week stay as they are.');">
             @csrf
             <input type="hidden" name="week" value="{{ $weekStart->toDateString() }}">
             <input type="hidden" name="employee_id" value="{{ $employeeId }}">
@@ -199,7 +200,7 @@ body.theme-admin-pro .et-modal-ov textarea {
         </div>
     </div>
     <div class="et-hint">
-        <strong>Start</strong> when you begin a task, then press <strong>End</strong> when finished. Finish under half the time for Super Performer; finish early on a future day for a Star.
+        <strong>Start</strong> when you begin a task, then press <strong>End</strong> when finished. Finish under half the time for Super Performer; finish early on a future day for a Star. Press <strong>Pause</strong> when you stop for something else. Only one to-do runs at a time.
     </div>
 
     @if(($todayItems ?? collect())->isNotEmpty() || ($overdueItems ?? collect())->isNotEmpty())
@@ -244,6 +245,18 @@ body.theme-admin-pro .et-modal-ov textarea {
             <a href="{{ route('employee-todos.templates.create') }}" class="et-btn outline"><i class="fas fa-plus"></i> Create Template</a>
         </div>
         @endif
+    </div>
+    @endif
+
+    @if($canManage && $repeats->isNotEmpty())
+    <div class="et-bar" style="display:block;font-size:13px;color:#374151;">
+        <b>Comes back by itself</b>
+        @foreach($repeats as $repeat)
+        <div style="display:flex;gap:10px;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid #f0f1f3;margin-top:6px;">
+            <span>{{ $repeat->label() }} <span style="color:#4b5563;">({{ $repeat->when() }})</span></span>
+            <button type="button" class="et-btn outline" onclick="stopRepeat({{ $repeat->id }})">Stop</button>
+        </div>
+        @endforeach
     </div>
     @endif
 
@@ -416,6 +429,16 @@ body.theme-admin-pro .et-modal-ov textarea {
                     </div>
                 </div>
                 <div style="font-size:11px;color:#6b7280;margin-top:-6px;margin-bottom:10px;">Allocated time budget for this task (required).</div>
+                <div class="et-field" id="repeatField">
+                    <label class="et-label" for="fRepeat">How often</label>
+                    <select id="fRepeat" class="et-input">
+                        <option value="">Only once</option>
+                        @foreach(\App\Http\Controllers\ProductionPerformanceController::REPEATS as $k => $l)
+                        <option value="{{ $k }}">{{ $l }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:#374151;margin:0 0 10px;"><input type="checkbox" id="fCheck"> I check it when it is finished (with a photo or a note)</label>
             </div>
             <div class="et-modal-foot">
                 <button type="button" class="et-btn outline" onclick="closeModal('addModal')">Cancel</button>
@@ -468,9 +491,10 @@ body.theme-admin-pro .et-modal-ov textarea {
                 <label class="et-label">This week already has tasks</label>
                 <select id="assignMode" class="et-input">
                     <option value="merge">Merge — add template tasks (skip duplicates)</option>
-                    <option value="replace">Replace all — remove existing tasks first</option>
+                    <option value="replace">Replace — remove the tasks not started yet, keep started and finished ones</option>
                 </select>
             </div>
+                <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:#374151;margin:0 0 10px;"><input type="checkbox" id="assignEvery"> Add this template every week by itself</label>
         </div>
         <div class="et-modal-foot">
             <button type="button" class="et-btn outline" onclick="closeModal('assignModal')">Cancel</button>
@@ -478,6 +502,10 @@ body.theme-admin-pro .et-modal-ov textarea {
         </div>
     </div>
 </div>
+@endif
+
+@if($personalOnly)
+@include('partials.todo_end')
 @endif
 
 <div class="et-toast" id="etToast"></div>
@@ -684,11 +712,13 @@ function applyItemToDom(item){
             let html = `<span class="et-alloc"><i class="far fa-hourglass"></i> ${allocLabel}</span>`;
             if(item.task_time) html += `<span><i class="far fa-clock"></i> ${String(item.task_time).substring(0,5)}</span>`;
             if(item.checklist_count > 1) html += `<span><i class="far fa-check-square"></i> ${item.checklist_count}</span>`;
-            if(item.started_at && !item.ended_at) html += `<span><i class="fas fa-play"></i> Started</span>`;
+            if(item.status === 'paused') html += `<span><i class="fas fa-pause"></i> Paused</span>`;
+            else if(item.started_at && !item.ended_at) html += `<span><i class="fas fa-play"></i> Started</span>`;
             if(item.is_completed){
                 if(item.earned_star) html += `<span class="et-badge-pill star" style="padding:2px 6px;"><i class="fas fa-star"></i></span>`;
                 if(item.performance_tier === 'super') html += `<span class="et-badge-pill super" style="padding:2px 6px;">Super</span>`;
                 if(item.performance_tier === 'great') html += `<span class="et-badge-pill great" style="padding:2px 6px;">Great</span>`;
+                if(item.check_status === 'waiting') html += `<span class="et-badge-pill" style="padding:2px 6px;">Manager will check</span>`;
                 html += `<span class="et-done-at"><i class="fas fa-check"></i> ${item.ended_at || item.completed_at || 'Done'}</span>`;
             } else if(item.status === 'overdue'){
                 html += `<span style="color:#dc2626;font-weight:700;">Overdue</span>`;
@@ -699,10 +729,13 @@ function applyItemToDom(item){
             if(!item.is_completed && !item.started_at){
                 actions.innerHTML = `<button type="button" class="et-btn-sm et-btn-start" onclick="startTask(${item.id})"><i class="fas fa-play"></i> Start</button>`;
             } else if(!item.is_completed && item.started_at){
-                actions.innerHTML = `<button type="button" class="et-btn-sm et-btn-end" onclick="endTask(${item.id})"><i class="fas fa-stop"></i> End</button>`;
+                actions.innerHTML = (item.status === 'in_progress'
+                    ? `<button type="button" class="et-btn-sm" onclick="pauseTask(${item.id})"><i class="fas fa-pause"></i> Pause</button>`
+                    : `<button type="button" class="et-btn-sm et-btn-start" onclick="startTask(${item.id})"><i class="fas fa-play"></i> Continue</button>`) + ` <button type="button" class="et-btn-sm et-btn-end" onclick="endTask(${item.id})"><i class="fas fa-stop"></i> End</button>`;
             } else {
-                actions.innerHTML = '';
+                actions.innerHTML = item.can_undo ? `<button type="button" class="et-btn-sm" onclick="undoTask(${item.id})">Undo End</button>` : '';
             }
+            if(!item.is_completed) actions.innerHTML += ` <button type="button" class="et-btn-sm" onclick="Handover.open(null, 'todo-${item.id}')">Give to somebody else</button>`;
         }
     });
 }
@@ -717,50 +750,81 @@ window.startTask = async function(id){
         if(d.success && d.item){
             applyItemToDom(d.item);
             updateStats(d.stats);
+            if(window.WorkBreakUi) WorkBreakUi.working();
+            if(d.paused){ alert(d.message); location.reload(); return; } // another to-do was paused
             if(d.popup) showCelebration(d.popup);
             else toast('Task started');
         } else toast(d.message || 'Could not start');
     } catch(e){ toast('Could not start'); }
 };
 
-window.endTask = async function(id){
-    try {
-        const r = await fetch(`/employee-todos/items/${id}/end`, {
-            method: 'POST',
-            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF }
-        });
-        const d = await r.json();
-        if(d.success && d.item){
-            applyItemToDom(d.item);
-            updateStats(d.stats);
-            if(d.popup) showCelebration(d.popup);
-            else toast('Task completed');
-        } else toast(d.message || 'Could not end');
-    } catch(e){ toast('Could not end'); }
+window.endTask = function(id){
+    const card = document.querySelector(`[data-id="${id}"]`);
+    TodoEnd.open(id, card && card.dataset.check === '1', d => {
+        applyItemToDom(d.item);
+        updateStats(d.stats);
+        if(d.popup) showCelebration(d.popup);
+        else toast(d.message || 'Task completed');
+    });
 };
 
-window.toggleTask = async function(id, checkbox){
-    checkbox.disabled = true;
+window.pauseTask = async function(id){
     try {
-        const r = await fetch(`/employee-todos/items/${id}/toggle`, {
+        const r = await fetch(`/employee-todos/items/${id}/pause`, { method: 'POST', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF } });
+        const d = await r.json();
+        if(d.success && d.item){ applyItemToDom(d.item); updateStats(d.stats); }
+        toast(d.message || 'Could not pause');
+    } catch(e){ toast('No connection. Try again.'); }
+};
+
+/** After My work or the break button changed something. */
+if(IS_EMPLOYEE_VIEW) window.MyTasks = { load: () => location.reload() };
+
+window.approveTask = async function(id, approve){
+    let note = null;
+    if(!approve){
+        note = prompt('What is missing? The employee sees this.', '');
+        if(note === null) return;
+    }
+    try {
+        const r = await fetch(@json(url('production/performance/check')) + '/' + id, {
             method: 'POST',
-            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF }
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF },
+            body: JSON.stringify({ approve, note: note || null })
         });
         const d = await r.json();
-        if(d.success && d.item){
-            applyItemToDom(d.item);
-            updateStats(d.stats);
-            toast('Task reset to pending');
-        } else {
-            checkbox.checked = !checkbox.checked;
-            toast(d.message || 'Update failed');
-        }
-    } catch(e){ checkbox.checked = !checkbox.checked; toast('Update failed'); }
-    finally { checkbox.disabled = false; }
+        if(d.success) return location.reload();
+        toast(d.message || 'Could not save');
+    } catch(e){ toast('No connection. Try again.'); }
+};
+
+window.stopRepeat = async function(id){
+    if(!confirm('Stop this? It does not come back next week. The to-dos already in the plan stay.')) return;
+    try {
+        const r = await fetch(@json(url('work/repeat')) + '/' + id, { method: 'DELETE', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF } });
+        const d = await r.json();
+        if(d.success) return location.reload();
+        toast(d.message || 'Could not save');
+    } catch(e){ toast('No connection. Try again.'); }
+};
+
+window.undoTask = async function(id){
+    if(CAN_MANAGE && !confirm('Open this to-do again? The employee starts it from the beginning.')) return;
+    try {
+        const r = await fetch(`/employee-todos/items/${id}/toggle`, { method: 'POST', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF } });
+        const d = await r.json();
+        if(!d.success) return toast(d.message || 'Could not open it again');
+        if(CAN_MANAGE) return location.reload();
+        applyItemToDom(d.item);
+        updateStats(d.stats);
+        toast(d.message);
+    } catch(e){ toast('No connection. Try again.'); }
 };
 
 window.deleteTask = async function(id){
-    if(!confirm('Remove this task?')) return;
+    const card = document.querySelector(`[data-id="${id}"]`);
+    const worked = card && /status-(completed|in_progress|paused)/.test(card.className);
+    if(!confirm(worked ? 'This to-do is started or finished. Removing it also removes the work and the points of the employee. Remove it?' : 'Remove this task?')) return;
     const r = await fetch(`/employee-todos/items/${id}`, {
         method: 'DELETE',
         headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF }
@@ -800,6 +864,7 @@ function taskHtml(item){
         data-time="${escapeHtml(item.task_time ? String(item.task_time).substring(0,5) : '')}"
         data-checklist="${item.checklist_count || 1}"
         data-allocated="${alloc}"
+        data-check="${item.needs_check ? 1 : 0}"
         data-category="${item.category_id || ''}"
         data-day="${item.day_of_week || ''}">
         <div class="et-task-row">
@@ -807,7 +872,7 @@ function taskHtml(item){
             <div style="flex:1;">
                 <div class="et-task-title">${escapeHtml(item.title)}</div>
                 ${desc}
-                <div class="et-task-meta"><span class="et-alloc"><i class="far fa-hourglass"></i> ${allocLabel}</span>${time}${chk}</div>
+                <div class="et-task-meta"><span class="et-alloc"><i class="far fa-hourglass"></i> ${allocLabel}</span>${time}${chk}${item.needs_check ? '<span><i class="fas fa-user-check"></i> Manager approves</span>' : ''}</div>
                 ${del}
             </div>
         </div>
@@ -833,6 +898,10 @@ async function saveTask(payload, cellEl){
     });
     let d;
     try { d = await r.json(); } catch(e){ toast(isEdit ? 'Could not update task' : 'Could not save task'); return false; }
+    if(d.confirm){
+        if(!confirm(d.title + '\n\n' + d.message + '\n\nGive it anyway?')) return false;
+        return saveTask({ ...payload, confirmed: true }, cellEl);
+    }
     if(!r.ok || !d.success){
         const msg = d.message || (d.errors && Object.values(d.errors)[0]?.[0]) || (isEdit ? 'Could not update task' : 'Could not save task');
         toast(msg);
@@ -862,6 +931,7 @@ async function saveTask(payload, cellEl){
         }
     }
     updateStats(d.stats);
+    if(payload.repeat){ location.reload(); return true; }
     if (d.whatsapp?.success) toast('Task saved — WhatsApp sent to ' + EMPLOYEE_NAME);
     else if (d.whatsapp?.message) toast('Task saved — ' + d.whatsapp.message);
     else toast('Task saved');
@@ -878,6 +948,9 @@ function setAddModalMode(mode){
     if(qf) qf.style.display = isQuick ? '' : 'none';
     if(qd) qd.style.display = isQuick ? '' : 'none';
     if(cf) cf.style.display = isCell ? '' : 'none';
+    document.getElementById('repeatField').style.display = ''; // hidden again by Edit
+    document.getElementById('fRepeat').value = '';
+    document.getElementById('fCheck').checked = false;
     if(title){
         if(isQuick) title.textContent = 'Add Task — ' + EMPLOYEE_NAME;
         else if(isCell) title.textContent = 'Add Task — ' + EMPLOYEE_NAME;
@@ -921,6 +994,8 @@ window.openEditTask = function(btn){
     document.getElementById('fHours').value = String(Math.floor(mins / 60));
     document.getElementById('fMinutes').value = String(mins % 60);
     document.getElementById('addModalTitle').textContent = 'Edit Task';
+    document.getElementById('repeatField').style.display = 'none';
+    document.getElementById('fCheck').checked = card.dataset.check === '1';
     document.getElementById('addSubmitBtn').textContent = 'Update Task';
     document.getElementById('addModal')?.classList.add('show');
     setTimeout(() => document.getElementById('fTitle')?.focus(), 50);
@@ -947,7 +1022,7 @@ window.doAssign = async function(){
     const r = await fetch(@json(route('employee-todos.assign-template')), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
-        body: JSON.stringify({ week: WEEK, employee_id: EMPLOYEE_ID, template_id: parseInt(templateId,10), mode })
+        body: JSON.stringify({ week: WEEK, employee_id: EMPLOYEE_ID, template_id: parseInt(templateId,10), mode, every_week: !!document.getElementById('assignEvery')?.checked })
     });
     const d = await r.json();
     if(d.success && d.redirect) location.href = d.redirect;
@@ -997,6 +1072,8 @@ document.addEventListener('DOMContentLoaded', function(){
                 checklist_count: parseInt(document.getElementById('fChecklist').value, 10) || 1,
                 allocated_hours: parseInt(document.getElementById('fHours').value, 10) || 0,
                 allocated_minutes: parseInt(document.getElementById('fMinutes').value, 10) || 0,
+                needs_check: document.getElementById('fCheck').checked,
+                repeat: document.getElementById('fRepeat').value || null,
             };
             const cell = document.querySelector(`td[data-cell="${categoryId}_${dayOfWeek}"]`);
             const btn = document.getElementById('addSubmitBtn');

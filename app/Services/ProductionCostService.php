@@ -10,6 +10,9 @@ use Illuminate\Support\Facades\DB;
 
 class ProductionCostService
 {
+    /** invoice id => first job made for it */
+    private array $firstJobs = [];
+
     public function materialCost(ProductionJob $job): float
     {
         if ($job->relationLoaded('materials')) {
@@ -72,10 +75,18 @@ class ProductionCostService
     }
 
     /**
-     * Revenue: inquiry payment, then actual POS sales of converted product.
+     * Revenue: the invoice of the job. Without one: inquiry payment, then POS sales of the converted product.
+     * When several jobs are for one invoice the first job carries it, so it is counted once.
      */
     public function jobRevenue(ProductionJob $job): float
     {
+        if ($job->parent_job_id) {
+            return 0.0; // the main job has the invoice
+        }
+        if ($job->sale_id && $job->sale && $job->sale->status === 'final') {
+            return $this->firstJobOfSale((int) $job->sale_id) === (int) $job->id ? round((float) $job->sale->final_total, 2) : 0.0;
+        }
+
         $revenue = 0.0;
 
         if ($job->relationLoaded('inquiry') && $job->inquiry && $job->inquiry->payment_amount) {
@@ -92,6 +103,11 @@ class ProductionCostService
         }
 
         return round($revenue, 2);
+    }
+
+    private function firstJobOfSale(int $saleId): int
+    {
+        return $this->firstJobs[$saleId] ??= (int) ProductionJob::where('sale_id', $saleId)->notCancelled()->min('id');
     }
 
     public function jobProfit(ProductionJob $job): float
@@ -149,6 +165,7 @@ class ProductionCostService
             'materials.material.unit',
             'stageHistory',
             'inquiry',
+            'sale',
             'product',
             'creator',
         ])->orderByDesc('id');

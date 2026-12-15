@@ -32,6 +32,7 @@
 .tv-task.overdue{background:#fef2f2;border-color:#fca5a5}
 .tv-task.completed{background:#f0fdf4;border-color:#86efac}
 .tv-task.in_progress{background:#eff6ff;border-color:#93c5fd}
+.tv-task.paused{background:#fffbeb;border-color:#fcd34d}
 .tv-task strong{display:block;margin-bottom:4px;color:#111827}
 .tv-rank{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #f3f4f6}
 .tv-rank:last-child{border-bottom:none}
@@ -144,13 +145,14 @@
     @if($tab === 'performance')
     <div class="tv-panel">
         <h3 style="margin:0 0 12px;font-size:15px;font-weight:800;">Week rankings</h3>
+        <p style="margin:-6px 0 10px;font-size:13px;color:#4b5563;">The same points and places as in <a href="{{ route('production.performance', ['tab' => 'ranking']) }}">Production Performance</a>.</p>
         @forelse($rankedList as $row)
         <div class="tv-rank">
             <div class="tv-rank-num {{ $row['rank'] <= 3 ? 'top' : '' }}">{{ $row['rank'] }}</div>
             <div style="flex:1;">
                 <div style="font-weight:800;">{{ $row['employee']['name'] }}</div>
                 <div style="font-size:12px;color:#6b7280;">
-                    Score {{ $row['score'] }} · ⭐ {{ $row['badges']['stars'] }} · Super {{ $row['badges']['super'] }} · Great {{ $row['badges']['great'] }} · Done {{ $row['badges']['done'] }}/{{ $row['badges']['total'] }}
+                    {{ $row['score'] }} points · ⭐ {{ $row['badges']['stars'] }} · Super {{ $row['badges']['super'] }} · Great {{ $row['badges']['great'] }} · Done {{ $row['badges']['done'] }}/{{ $row['badges']['total'] }}
                     {{ $row['avg_ratio'] !== null ? '· Avg time ratio '.$row['avg_ratio'].'x' : '' }}
                 </div>
             </div>
@@ -186,7 +188,7 @@
     <div class="tv-compare">
         <div class="tv-card">
             <div class="n">{{ $current['score'] ?? 0 }}</div>
-            <div class="l">This week score</div>
+            <div class="l">Points this week</div>
             <div class="sub">
                 @if($previous)
                     {{ $deltaScore >= 0 ? '+' : '' }}{{ $deltaScore }} vs last week
@@ -235,7 +237,7 @@
                 <thead>
                     <tr>
                         <th>Week</th>
-                        <th>Score</th>
+                        <th>Points</th>
                         <th>Done</th>
                         <th>Stars</th>
                         <th>Super</th>

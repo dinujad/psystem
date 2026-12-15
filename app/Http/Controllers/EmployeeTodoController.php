@@ -2,16 +2,23 @@
 
 namespace App\Http\Controllers;
 
+use App\EmployeeTodoRepeat;
+use App\EmployeeTodoSession;
 use App\EmployeeWeeklyPlan;
 use App\EmployeeWeeklyPlanItem;
 use App\Services\EmployeeTodoNotifier;
 use App\Services\EmployeeTodoPerformance;
+use App\Services\ProductionFlow;
+use App\Services\ProductionPerformance;
+use App\Services\TodoPlanner;
 use App\TaskCategory;
 use App\User;
 use App\WeeklyPlanTemplate;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class EmployeeTodoController extends Controller
 {
@@ -21,6 +28,7 @@ class EmployeeTodoController extends Controller
     {
         return User::where('business_id', $this->businessId())
             ->user()
+            ->where('status', 'active')
             ->where('is_cmmsn_agnt', 0)
             ->orderBy('first_name')
             ->get()
@@ -141,6 +149,7 @@ class EmployeeTodoController extends Controller
         $perf = null;
 
         if ($employeeId) {
+            TodoPlanner::prepare($this->businessId());
             $plan = $this->getOrCreateEmployeePlan((int) $employeeId, $weekStart);
             try {
                 $perf = app(EmployeeTodoPerformance::class);
@@ -167,7 +176,7 @@ class EmployeeTodoController extends Controller
             } catch (\Throwable $e) {
                 \Log::warning('employee-todos badge stats failed: '.$e->getMessage());
             }
-            $todayItems = $flatItems->where('day_of_week', $todayDow)->values();
+            $todayItems = $flatItems->filter(fn ($i) => (int) $i->day_of_week === $todayDow || in_array($i->status, ['in_progress', 'paused'], true))->values();
             $overdueItems = $flatItems->filter(fn ($i) => ($i->status ?? null) === 'overdue')->values();
 
             foreach (EmployeeWeeklyPlan::dayLabels() as $d => $label) {
@@ -186,6 +195,10 @@ class EmployeeTodoController extends Controller
 
         $templates = $canManage
             ? WeeklyPlanTemplate::where('business_id', $this->businessId())->orderBy('name')->get(['id', 'name'])
+            : collect();
+
+        $repeats = $canManage && $employeeId
+            ? EmployeeTodoRepeat::with('template')->where('business_id', $this->businessId())->where('employee_id', $employeeId)->orderBy('id')->get()
             : collect();
 
         $prevWeek = $weekStart->copy()->subWeek()->toDateString();
@@ -216,7 +229,7 @@ class EmployeeTodoController extends Controller
             'plan', 'weekStart', 'weekEnd', 'prevWeek', 'nextWeek',
             'allEmployees', 'categories', 'allCategories', 'items', 'days', 'dayStats', 'weekStats',
             'canManage', 'employeeId', 'personalOnly', 'templates', 'selectedEmp',
-            'badgeStats', 'myStatus', 'todayItems', 'overdueItems', 'todayDow', 'daysMeta'
+            'repeats', 'badgeStats', 'myStatus', 'todayItems', 'overdueItems', 'todayDow', 'daysMeta'
         ));
     }
 
@@ -245,6 +258,9 @@ class EmployeeTodoController extends Controller
             'checklist_count'   => ['nullable', 'integer', 'min:1', 'max:99'],
             'allocated_hours'   => ['nullable', 'integer', 'min:0', 'max:99'],
             'allocated_minutes' => ['nullable', 'integer', 'min:0', 'max:59'],
+            'needs_check'       => ['nullable', 'boolean'],
+            'repeat'            => ['nullable', 'in:'.implode(',', array_keys(ProductionPerformanceController::REPEATS))],
+            'confirmed'         => ['nullable', 'boolean'],
         ]);
 
         $allocated = ((int) ($data['allocated_hours'] ?? 0) * 60) + (int) ($data['allocated_minutes'] ?? 0);
@@ -257,6 +273,14 @@ class EmployeeTodoController extends Controller
 
         try {
             $weekStart = EmployeeWeeklyPlan::normalizeWeekStart($data['week']);
+            if (empty($data['confirmed'])) {
+                $question = (new ProductionPerformance($this->businessId()))->busyQuestion(
+                    (int) $data['employee_id'], $weekStart->copy()->addDays((int) $data['day_of_week'] - 1)->toDateString()
+                );
+                if ($question) {
+                    return response()->json(['success' => false, 'confirm' => true] + $question);
+                }
+            }
             $plan      = $this->getOrCreateEmployeePlan((int) $data['employee_id'], $weekStart);
             $this->assertCategory($data['category_id']);
 
@@ -278,8 +302,11 @@ class EmployeeTodoController extends Controller
                 'is_completed'            => false,
                 'status'                  => 'pending',
                 'source'                  => 'manual',
+                'needs_check'             => ! empty($data['needs_check']),
+                'assigned_by'             => auth()->id(),
                 'sort_order'              => ($maxSort ?? 0) + 1,
             ]);
+            ProductionPerformanceController::repeat($item, $plan, $data['repeat'] ?? null);
 
             $whatsapp = null;
             if ($this->canManage() && (int) $data['employee_id'] !== auth()->id()) {
@@ -329,6 +356,7 @@ class EmployeeTodoController extends Controller
             'checklist_count'   => ['nullable', 'integer', 'min:1', 'max:99'],
             'allocated_hours'   => ['nullable', 'integer', 'min:0', 'max:99'],
             'allocated_minutes' => ['nullable', 'integer', 'min:0', 'max:59'],
+            'needs_check'       => ['nullable', 'boolean'],
         ]);
 
         $allocated = ((int) ($data['allocated_hours'] ?? 0) * 60) + (int) ($data['allocated_minutes'] ?? 0);
@@ -350,7 +378,15 @@ class EmployeeTodoController extends Controller
             'task_time'         => $data['task_time'] ?: null,
             'checklist_count'   => max(1, (int) ($data['checklist_count'] ?? 1)),
             'allocated_minutes' => $allocated,
+            'needs_check'       => array_key_exists('needs_check', $data) ? ! empty($data['needs_check']) : (bool) $item->needs_check,
         ]);
+        if (! $item->is_completed) {
+            $day = $item->plan->week_start_date->copy()->addDays((int) $data['day_of_week'] - 1)->toDateString();
+            if ($day >= now()->toDateString()) {
+                $item->update(['carried_due' => null, 'late_sent_at' => null, 'start_sent_at' => null]); // planned again for that day
+            }
+            $item->update(['status' => app(EmployeeTodoPerformance::class)->openStatus($item)]); // the day may have changed
+        }
 
         return response()->json([
             'success' => true,
@@ -359,35 +395,30 @@ class EmployeeTodoController extends Controller
         ]);
     }
 
+    /** Open a finished to-do again: a wrong End by the employee, or the manager any time. */
     public function toggleItem(EmployeeWeeklyPlanItem $item)
     {
         $this->authorizeItem($item);
         $item->load('plan');
+        $perf = app(EmployeeTodoPerformance::class);
 
-        if ((int) $item->plan->employee_id !== auth()->id()) {
-            abort(403, 'Only the assigned employee can mark tasks complete.');
-        }
-
-        // Timed workflow: End completes; toggle only allows un-complete for corrections
         if (! $item->is_completed) {
+            return response()->json(['success' => false, 'message' => 'Use Start / End to complete timed tasks.'], 422);
+        }
+        if ((int) $item->plan->employee_id === auth()->id() && $perf->canUndo($item)) {
+            $perf->undoEnd($item);
+        } elseif ($this->canManage()) {
+            $perf->reopen($item, (int) auth()->id());
+        } else {
             return response()->json([
                 'success' => false,
-                'message' => 'Use Start / End to complete timed tasks.',
+                'message' => 'A to-do can be opened again only in the first '.EmployeeTodoPerformance::UNDO_MINUTES.' minutes. Ask the manager.',
             ], 422);
         }
 
-        $item->markCompleted(false);
-        $item->update([
-            'started_at'       => null,
-            'ended_at'         => null,
-            'status'           => 'pending',
-            'performance_tier' => null,
-            'earned_star'      => false,
-            'early_start'      => false,
-        ]);
-
         return response()->json([
             'success' => true,
+            'message' => 'The to-do is open again.',
             'item'    => $this->itemPayload($item->fresh(['category', 'plan']), $item->plan),
             'stats'   => $this->statsPayload($item->plan->fresh()),
         ]);
@@ -407,6 +438,7 @@ class EmployeeTodoController extends Controller
         return response()->json([
             'success'     => $result['success'],
             'message'     => $result['message'] ?? null,
+            'paused'      => ! empty($result['paused']),
             'early_start' => $result['early_start'] ?? false,
             'popup'       => $result['popup'] ?? null,
             'item'        => isset($result['item'])
@@ -416,8 +448,26 @@ class EmployeeTodoController extends Controller
         ], $result['success'] ? 200 : 422);
     }
 
-    public function endItem(EmployeeWeeklyPlanItem $item)
+    public function pauseItem(EmployeeWeeklyPlanItem $item)
     {
+        $this->authorizeItem($item);
+        $item->load('plan');
+        $result = app(EmployeeTodoPerformance::class)->pause($item);
+
+        return response()->json([
+            'success' => $result['success'],
+            'message' => $result['message'],
+            'item'    => isset($result['item']) ? $this->itemPayload($result['item'], $item->plan) : null,
+            'stats'   => $this->statsPayload($item->plan->fresh()),
+        ], $result['success'] ? 200 : 422);
+    }
+
+    public function endItem(Request $request, EmployeeWeeklyPlanItem $item)
+    {
+        $data = $request->validate([
+            'note'  => ['nullable', 'string', 'max:1000'],
+            'photo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,heic,heif', 'max:12288'],
+        ], ['photo.max' => 'The photo is too big. The limit is 12 MB.', 'photo.mimes' => 'Choose a photo.', 'photo.uploaded' => 'The photo could not be sent. Try a smaller one.']);
         $this->authorizeItem($item);
         $item->load('plan');
 
@@ -425,11 +475,19 @@ class EmployeeTodoController extends Controller
             abort(403, 'Only the assigned employee can end this task.');
         }
 
-        $result = app(EmployeeTodoPerformance::class)->end($item);
+        $proof = $request->hasFile('photo') ? $request->file('photo')->store('todo-proofs/'.date('Y-m'), 'local') : null;
+        $result = app(EmployeeTodoPerformance::class)->end($item, $data['note'] ?? null, $proof);
+        if ($result['success'] && ProductionFlow::settings()['todo_messages']) {
+            $done = $result['item'];
+            app(ProductionFlow::class)->later(fn () => app(EmployeeTodoNotifier::class)->notifyDone($done));
+        } elseif (! $result['success'] && $proof) {
+            Storage::disk('local')->delete($proof);
+        }
 
         return response()->json([
             'success' => $result['success'],
             'message' => $result['message'] ?? null,
+            'ask_note' => ! empty($result['ask_note']),
             'popup'   => $result['popup'] ?? null,
             'result'  => $result['result'] ?? null,
             'item'    => isset($result['item'])
@@ -487,6 +545,7 @@ class EmployeeTodoController extends Controller
             'pending'   => 0,
         ];
 
+        $points = $this->weekPoints($weekStart);
         foreach ($employees as $emp) {
             $plan = $plans->get($emp['id']);
             $items = $plan ? $plan->items : collect();
@@ -511,7 +570,7 @@ class EmployeeTodoController extends Controller
             $completedTimed = $items->filter(fn ($i) => $i->started_at && $i->ended_at && $i->allocated_minutes);
             if ($completedTimed->isNotEmpty()) {
                 $ratios = $completedTimed->map(function ($i) {
-                    $actual = max(1, (int) ceil(Carbon::parse($i->started_at)->diffInSeconds(Carbon::parse($i->ended_at)) / 60));
+                    $actual = max(1, (int) ceil(EmployeeTodoPerformance::workedSeconds($i) / 60));
 
                     return $actual / max(1, (int) $i->allocated_minutes);
                 });
@@ -527,7 +586,8 @@ class EmployeeTodoController extends Controller
                 'in_progress'=> $inProgress,
                 'avg_ratio'  => $avgRatio,
                 'tasks'      => $taskCards,
-                'score'      => ($badges['stars'] * 3) + ($badges['super'] * 2) + $badges['great'],
+                'score'      => $points[$emp['id']]['score'] ?? 0,
+                'rank'       => $points[$emp['id']]['rank'] ?? null,
             ];
 
             $chart['names'][] = $emp['name'];
@@ -538,23 +598,8 @@ class EmployeeTodoController extends Controller
             $chart['stars'][] = $badges['stars'];
         }
 
-        usort($rows, function ($a, $b) {
-            if ($a['score'] === $b['score']) {
-                return ($b['badges']['done'] <=> $a['badges']['done']);
-            }
-
-            return $b['score'] <=> $a['score'];
-        });
-
-        $rank = 1;
-        foreach ($rows as &$row) {
-            $hasWork = ($row['score'] > 0) || (($row['badges']['done'] ?? 0) > 0);
-            $row['rank'] = $hasWork ? $rank++ : null;
-            $row['has_work'] = $hasWork;
-        }
-        unset($row);
-
-        $rankedRows = array_values(array_filter($rows, fn ($row) => ! empty($row['has_work'])));
+        usort($rows, fn ($a, $b) => [$a['rank'] ?? 99999, $a['employee']['name']] <=> [$b['rank'] ?? 99999, $b['employee']['name']]);
+        $rankedRows = array_values(array_filter($rows, fn ($row) => $row['rank'] !== null));
 
         $days = [];
         foreach (EmployeeWeeklyPlan::dayLabels() as $num => $label) {
@@ -613,6 +658,17 @@ class EmployeeTodoController extends Controller
         ));
     }
 
+    /** The same points and places as in Production Performance, so there is only one ranking. */
+    private function weekPoints(Carbon $weekStart): array
+    {
+        $key = 'week_points_'.$this->businessId().'_'.$weekStart->toDateString().'_'.now()->toDateString();
+
+        return Cache::remember($key, 300, fn () => array_map(
+            fn ($row) => ['score' => $row['score'], 'rank' => $row['rank']],
+            (new ProductionPerformance($this->businessId()))->ranking($weekStart->copy(), $weekStart->copy()->addDays(6))
+        ));
+    }
+
     private function buildEmployeeTrend(
         EmployeeTodoPerformance $perf,
         int $employeeId,
@@ -651,13 +707,13 @@ class EmployeeTodoController extends Controller
             $items = $plan ? $plan->items : collect();
             $badges = $perf->weekBadgeStats($items);
             $status = $perf->myStatus($items);
-            $score = ($badges['stars'] * 3) + ($badges['super'] * 2) + $badges['great'];
+            $score = $this->weekPoints(Carbon::parse($ws))[$employeeId]['score'] ?? 0;
 
             $avgRatio = null;
             $timed = $items->filter(fn ($i) => $i->started_at && $i->ended_at && $i->allocated_minutes);
             if ($timed->isNotEmpty()) {
                 $avgRatio = round($timed->map(function ($i) {
-                    $actual = max(1, (int) ceil(Carbon::parse($i->started_at)->diffInSeconds(Carbon::parse($i->ended_at)) / 60));
+                    $actual = max(1, (int) ceil(EmployeeTodoPerformance::workedSeconds($i) / 60));
 
                     return $actual / max(1, (int) $i->allocated_minutes);
                 })->avg(), 2);
@@ -734,6 +790,10 @@ class EmployeeTodoController extends Controller
     {
         $this->authorizeItem($item, true);
         $plan = $item->plan;
+        EmployeeTodoSession::where('item_id', $item->id)->delete();
+        if ($item->proof_file) {
+            Storage::disk('local')->delete($item->proof_file);
+        }
         $item->delete();
 
         return response()->json([
@@ -751,6 +811,7 @@ class EmployeeTodoController extends Controller
             'employee_id' => ['required', 'integer', 'exists:users,id'],
             'template_id' => ['required', 'integer', 'exists:weekly_plan_templates,id'],
             'mode'        => ['required', 'in:merge,replace'],
+            'every_week'  => ['nullable', 'boolean'],
         ]);
 
         $weekStart = EmployeeWeeklyPlan::normalizeWeekStart($data['week']);
@@ -760,24 +821,26 @@ class EmployeeTodoController extends Controller
             ->firstOrFail();
 
         $plan = $this->getOrCreateEmployeePlan((int) $data['employee_id'], $weekStart);
-        $hasExisting = $plan->items()->exists();
-
-        if ($hasExisting && $data['mode'] === 'replace') {
-            $plan->items()->delete();
-        }
-
         $addedCount = 0;
 
         DB::transaction(function () use ($plan, $template, $data, &$addedCount) {
+            if ($data['mode'] === 'replace') {
+                // Started and finished work stays: it is the record of what the person did.
+                $plan->items()->whereNull('started_at')->where('is_completed', 0)->delete();
+            }
+            // A repeating one that was missed is not carried to the next week, because a new one comes then.
+            $source = empty($data['every_week']) ? 'template' : 'recurring';
             foreach ($template->items as $src) {
                 if ($data['mode'] === 'merge') {
-                    $exists = $plan->items()
+                    $same = $plan->items()
                         ->where('category_id', $src->category_id)
                         ->where('day_of_week', $src->day_of_week)
                         ->where('title', $src->title)
-                        ->where('source', 'template')
-                        ->exists();
-                    if ($exists) {
+                        ->whereIn('source', ['template', 'recurring']);
+                    if ($same->exists()) {
+                        if ($source === 'recurring') {
+                            $same->update(['source' => $source]);
+                        }
                         continue;
                     }
                 }
@@ -794,13 +857,20 @@ class EmployeeTodoController extends Controller
                     'completed_count'         => 0,
                     'is_completed'            => false,
                     'status'                  => 'pending',
-                    'source'                  => 'template',
+                    'source'                  => $source,
+                    'assigned_by'             => auth()->id(),
                     'sort_order'              => $src->sort_order,
                 ]);
                 $addedCount++;
             }
 
             $plan->update(['template_id' => $template->id]);
+            if (! empty($data['every_week'])) {
+                EmployeeTodoRepeat::updateOrCreate(
+                    ['business_id' => $this->businessId(), 'employee_id' => $plan->employee_id, 'template_id' => $template->id],
+                    ['starts_on' => $plan->week_start_date->toDateString(), 'last_week' => $plan->week_start_date->toDateString(), 'created_by' => auth()->id()]
+                );
+            }
         });
 
         $whatsapp = null;
@@ -855,10 +925,20 @@ class EmployeeTodoController extends Controller
 
         $targetPlan = $this->getOrCreateEmployeePlan((int) $data['employee_id'], $targetStart);
 
-        DB::transaction(function () use ($sourcePlan, $targetPlan) {
-            $targetPlan->items()->delete();
+        [$added, $kept] = [0, 0];
+        DB::transaction(function () use ($sourcePlan, $targetPlan, &$added, &$kept) {
+            // Nothing of this week is removed. What is there already is not added twice.
+            $key = fn ($item) => $item->category_id.'|'.$item->day_of_week.'|'.mb_strtolower(trim($item->title));
+            $there = array_count_values($targetPlan->items()->get()->map($key)->all());
 
             foreach ($sourcePlan->items()->orderBy('sort_order')->get() as $src) {
+                if (! empty($there[$key($src)])) {
+                    $there[$key($src)]--;
+                    $kept++;
+
+                    continue;
+                }
+                $added++;
                 EmployeeWeeklyPlanItem::create([
                     'employee_weekly_plan_id' => $targetPlan->id,
                     'category_id'             => $src->category_id,
@@ -877,20 +957,22 @@ class EmployeeTodoController extends Controller
                     'performance_tier'        => null,
                     'earned_star'             => false,
                     'early_start'             => false,
-                    'source'                  => $src->source,
+                    'source'                  => $src->source === 'recurring' ? 'manual' : $src->source,
+                    'needs_check'             => (bool) $src->needs_check,
+                    'assigned_by'             => auth()->id(),
                     'sort_order'              => $src->sort_order,
                 ]);
             }
 
             $targetPlan->update([
-                'notes'       => $sourcePlan->notes,
-                'template_id' => $sourcePlan->template_id,
+                'notes'       => $targetPlan->notes ?: $sourcePlan->notes,
+                'template_id' => $targetPlan->template_id ?: $sourcePlan->template_id,
             ]);
         });
 
         return redirect()
             ->route('employee-todos.index', ['week' => $targetStart->toDateString(), 'employee' => $data['employee_id']])
-            ->with('success', 'Previous week copied. All tasks reset to pending.');
+            ->with('success', $added.' tasks added from the previous week.'.($kept ? ' '.$kept.' were already here.' : ''));
     }
 
     public function updatePlanNotes(Request $request)

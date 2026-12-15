@@ -45,8 +45,8 @@
     font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center;
 }
 .pm-btn-view { background: #f3f4f6; color: #374151; }
-.pm-btn-approve { background: #10b981; color: #fff; }
-.pm-btn-reject { background: #ef4444; color: #fff; }
+.pm-btn-approve { background: #15803d; color: #fff; }
+.pm-btn-reject { background: #b91c1c; color: #fff; }
 .pm-notes { margin-top: 10px; font-size: 12px; color: #4b5563; background: #f9fafb; border-radius: 8px; padding: 10px 12px; }
 .pm-empty { text-align: center; padding: 48px 20px; color: #6b7280; background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; }
 .pm-toast {
@@ -55,9 +55,20 @@
     opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 9999;
 }
 .pm-toast.show { opacity: 1; }
-.pm-type-tabs { display:flex; gap:8px; margin-bottom:14px; }
+.pm-settings > label { display:flex; gap:12px; align-items:flex-start; padding:12px 0; margin:0; border-bottom:1px solid #f3f4f6; font-weight:400; cursor:pointer; }
+.pm-settings input[type=checkbox] { width:18px; height:18px; margin:2px 0 0; flex-shrink:0; }
+.pm-settings b { font-size:14px; color:#111827; }
+.pm-settings small { display:block; font-size:13px; color:#4b5563; margin-top:2px; }
+.pm-numbers { padding:14px 0; max-width:480px; }
+.pm-btn-save { background:#1d4ed8; color:#fff; padding:10px 18px; font-size:14px; }
+.pm-month { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:14px; font-size:14px; color:#111827; }
+.pm-month label { margin:0; }
+.pm-month input { border:1px solid #9ca3af; border-radius:8px; padding:7px 10px; background:#fff; }
+.pm-table { margin:0; font-size:13px; color:#1f2937; }
+.pm-table th { color:#374151; border-top:0 !important; }
+.pm-type-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
 .pm-type-tab {
-    flex:1; text-align:center; padding:12px; border-radius:12px; font-weight:800; font-size:13px;
+    flex:1 1 140px; text-align:center; padding:12px; border-radius:12px; font-weight:800; font-size:13px;
     text-decoration:none; border:1.5px solid #e5e7eb; background:#fff; color:#374151;
 }
 .pm-type-tab.active { border-color:#2563eb; background:#eff6ff; color:#1d4ed8; }
@@ -74,18 +85,80 @@
 <div class="pm-page">
     <div class="pm-hero">
         <h1>Production Manager Dashboard</h1>
-        <p>Approve section moves and Workshop raw-material requests.</p>
+        <p>Approve what the sections ask for and see what had to be done again.</p>
     </div>
 
     <div class="pm-type-tabs">
         <a href="{{ route('production.manager', ['tab' => 'moves', 'filter' => $filter]) }}" class="pm-type-tab {{ $tab === 'moves' ? 'active' : '' }}">
-            Section Moves {{ $movePending > 0 ? '('.$movePending.')' : '' }}
+            Approvals {{ $movePending > 0 ? '('.$movePending.')' : '' }}
         </a>
         <a href="{{ route('production.manager', ['tab' => 'materials', 'filter' => $filter]) }}" class="pm-type-tab {{ $tab === 'materials' ? 'active' : '' }}">
             Material Requests {{ $matPending > 0 ? '('.$matPending.')' : '' }}
         </a>
+        <a href="{{ route('production.manager', ['tab' => 'returns']) }}" class="pm-type-tab {{ $tab === 'returns' ? 'active' : '' }}">Returns</a>
+        <a href="{{ route('production.manager', ['tab' => 'settings']) }}" class="pm-type-tab {{ $tab === 'settings' ? 'active' : '' }}">Settings</a>
     </div>
 
+    @if($tab === 'settings')
+    <form method="POST" action="{{ route('production.settings.save') }}" class="pm-card pm-settings">
+        @csrf
+        <label><input type="checkbox" name="approve_every_move" value="1" @checked($settings['approve_every_move'])>
+            <span><b>Approve every move</b><small>Off: a normal move to the next section goes through at once. Sending back, skipping a section and cancelling always need you.</small></span></label>
+        <label><input type="checkbox" name="notify_ready" value="1" @checked($settings['notify_ready'])>
+            <span><b>Tell the customer when the job is ready</b><small>WhatsApp message when the job reaches Dispatch.</small></span></label>
+        <label><input type="checkbox" name="notify_out" value="1" @checked($settings['notify_out'])>
+            <span><b>Tell the customer when the job is handed over</b><small>Not sent for a Fardar parcel. That one has its own message.</small></span></label>
+        <label><input type="checkbox" name="remind_jobs" value="1" @checked($settings['remind_jobs'])>
+            <span><b>Remind about stuck jobs every morning</b><small>One WhatsApp message to the managers and section heads: late jobs, due today or tomorrow, on hold, not started, finished but not moved on.</small></span></label>
+        <label><input type="checkbox" name="todo_messages" value="1" @checked($settings['todo_messages'])>
+            <span><b>To-do messages</b><small>To the employee when the time is nearly over, when it is time to start and when a to-do is late. To the person who gave the to-do when it is finished or late.</small></span></label>
+        <div class="pm-numbers">
+            <label for="managerNumbers"><b>WhatsApp numbers of the Production Manager</b></label>
+            <input type="text" id="managerNumbers" name="manager_numbers" class="form-control" maxlength="300" value="{{ old('manager_numbers', $settings['manager_numbers']) }}" placeholder="0771234567, 0717654321">
+            <small>Approval and material requests go to these numbers. Separate them with a comma.</small>
+        </div>
+        <button type="submit" class="pm-btn pm-btn-save">Save settings</button>
+    </form>
+    @elseif($tab === 'returns')
+    <form method="GET" class="pm-month">
+        <input type="hidden" name="tab" value="returns">
+        <label for="returnsMonth">Month</label>
+        <input type="month" id="returnsMonth" name="month" value="{{ $month }}" onchange="this.form.submit()">
+        <span><b>{{ $returns->count() }}</b> returned, loss <b>Rs. {{ number_format($returns->sum('loss_amount'), 2) }}</b></span>
+    </form>
+    @if($returns->isEmpty())
+    <div class="pm-empty"><strong>No job was sent back this month</strong></div>
+    @else
+    @php $faultName = fn ($key) => $key ? ($stages[$key] ?? ['customer' => 'Customer', 'material' => 'Bad material'][$key] ?? $key) : 'Not known'; @endphp
+    <div class="pm-card" style="overflow-x:auto;">
+        <table class="table pm-table">
+            <thead><tr><th>Whose mistake</th><th class="text-right">Returns</th><th class="text-right">Loss, Rs.</th></tr></thead>
+            <tbody>
+                @foreach($returns->groupBy('fault_stage')->sortByDesc(fn ($rows) => $rows->sum('loss_amount')) as $fault => $rows)
+                <tr><td>{{ $faultName($fault) }}</td><td class="text-right">{{ $rows->count() }}</td><td class="text-right">{{ number_format($rows->sum('loss_amount'), 2) }}</td></tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+    <div class="pm-card" style="overflow-x:auto;">
+        <table class="table pm-table">
+            <thead><tr><th>Date</th><th>Job</th><th>Sent back</th><th>What was wrong</th><th>Whose mistake</th><th class="text-right">Loss, Rs.</th></tr></thead>
+            <tbody>
+                @foreach($returns as $row)
+                <tr>
+                    <td style="white-space:nowrap;">{{ $row->created_at->format('d M Y') }}</td>
+                    <td>@if($row->job)<a href="{{ route('production.show', $row->job) }}">{{ $row->job->job_number }}</a>@endif</td>
+                    <td>{{ $stages[$row->from_stage] ?? $row->from_stage }} to {{ $stages[$row->to_stage] ?? $row->to_stage }}</td>
+                    <td>{{ $row->reason }}</td>
+                    <td>{{ $faultName($row->fault_stage) }}{{ $row->faultUser ? ', '.\App\ProductionJobAssignment::userDisplayName($row->faultUser) : '' }}</td>
+                    <td class="text-right">{{ number_format($row->loss_amount, 2) }}</td>
+                </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+    @endif
+    @else
     <div class="pm-tabs">
         @foreach(['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'all' => 'All'] as $key => $label)
         <a href="{{ route('production.manager', ['tab' => $tab, 'filter' => $key]) }}" class="pm-tab {{ $filter === $key ? 'active' : '' }}">
@@ -109,7 +182,7 @@
             <div class="pm-card">
                 <div class="pm-card-top">
                     <div>
-                        <div class="pm-job-num">{{ $job->job_number ?? 'Job #'.$req->job_id }} · Workshop material</div>
+                        <div class="pm-job-num">{{ $job->job_number ?? 'Job #'.$req->job_id }} · {{ $stages[$req->stage ?: 'production'] ?? $req->stage }}</div>
                         <div class="pm-title">{{ $mat->name ?? 'Material' }}</div>
                         <div class="pm-meta">
                             <span>Qty: <strong>{{ rtrim(rtrim(number_format((float)$req->quantity, 4, '.', ''), '0'), '.') }} {{ $unit }}</strong></span>
@@ -141,7 +214,7 @@
             <div class="pm-empty">
                 <div style="font-size:32px;margin-bottom:8px;">📦</div>
                 <strong>No {{ $filter === 'all' ? '' : $filter.' ' }}material requests</strong>
-                <div style="margin-top:6px;font-size:12px;">Workshop team requests for raw materials will show here.</div>
+                <div style="margin-top:6px;font-size:12px;">When a section asks for raw materials, it shows here.</div>
             </div>
         @endforelse
         <div style="margin-top:16px;">{{ $materialRequests instanceof \Illuminate\Contracts\Pagination\Paginator ? $materialRequests->links() : '' }}</div>
@@ -150,7 +223,8 @@
             @php
                 $job = $req->job;
                 $fromLabel = $stages[$req->from_stage] ?? ucfirst($req->from_stage);
-                $toLabel = $stages[$req->to_stage] ?? ucfirst($req->to_stage);
+                $payload = $req->payload ?? [];
+                $fault = $payload['fault_stage'] ?? null;
                 $requester = $req->requester;
                 $reqName = $requester
                     ? trim(($requester->surname ?? '').' '.($requester->first_name ?? '').' '.($requester->last_name ?? ''))
@@ -169,11 +243,13 @@
                         </div>
                         <div class="pm-arrow">
                             <span style="background:#ede9fe;color:#5b3fd9;padding:4px 10px;border-radius:8px;">{{ $fromLabel }}</span>
-                            →
-                            <span style="background:#dbeafe;color:#1d4ed8;padding:4px 10px;border-radius:8px;">{{ $toLabel }}</span>
+                            <span style="background:{{ in_array($req->type, ['return', 'cancel'], true) ? '#fee2e2;color:#991b1b' : '#dbeafe;color:#1d4ed8' }};padding:4px 10px;border-radius:8px;">{{ \App\Services\ProductionFlow::requestLabel($req) }}</span>
                         </div>
                         @if($req->notes)
-                        <div class="pm-notes"><strong>Handover notes:</strong> {{ $req->notes }}</div>
+                        <div class="pm-notes"><strong>{{ in_array($req->type, ['return', 'cancel'], true) ? 'Reason' : 'Handover notes' }}:</strong> {{ $req->notes }}</div>
+                        @endif
+                        @if($req->type === 'return')
+                        <div class="pm-notes">Mistake: <strong>{{ $fault ? ($stages[$fault] ?? ['customer' => 'Customer', 'material' => 'Bad material'][$fault] ?? $fault) : 'Not known' }}</strong>@if(! empty($payload['loss_amount'])), loss <strong>Rs. {{ number_format((float) $payload['loss_amount'], 2) }}</strong>@endif</div>
                         @endif
                         @if($req->review_notes && $req->status !== 'pending')
                         <div class="pm-notes"><strong>Manager note:</strong> {{ $req->review_notes }}</div>
@@ -187,7 +263,7 @@
                     <a href="{{ route('production.show', $job) }}" class="pm-btn pm-btn-view">Open Job</a>
                     @endif
                     @if($req->status === 'pending')
-                    <button type="button" class="pm-btn pm-btn-approve" onclick="reviewMove({{ $req->id }}, 'approve', this)">Approve &amp; Move</button>
+                    <button type="button" class="pm-btn pm-btn-approve" onclick="reviewMove({{ $req->id }}, 'approve', this)">Approve</button>
                     <button type="button" class="pm-btn pm-btn-reject" onclick="reviewMove({{ $req->id }}, 'reject', this)">Reject</button>
                     @endif
                 </div>
@@ -195,19 +271,25 @@
         @empty
             <div class="pm-empty">
                 <div style="font-size:32px;margin-bottom:8px;">✅</div>
-                <strong>No {{ $filter === 'all' ? '' : $filter.' ' }}move requests</strong>
-                <div style="margin-top:6px;font-size:12px;">When a section requests a move, it will show up here.</div>
+                <strong>No {{ $filter === 'all' ? '' : $filter.' ' }}requests</strong>
+                <div style="margin-top:6px;font-size:12px;">When a section asks to send back, skip or cancel, it shows here.</div>
             </div>
         @endforelse
         <div style="margin-top:16px;">{{ $requests instanceof \Illuminate\Contracts\Pagination\Paginator ? $requests->links() : '' }}</div>
     @endif
+    @endif
 </div>
+
+@include('production.partials._actions', ['actionJobs' => [], 'isProductionManager' => true])
 
 <div id="pmToast" class="pm-toast"></div>
 @endsection
 
 @section('javascript')
 <script>
+@if(in_array($tab, ['moves', 'materials'], true))
+Prod.live('');
+@endif
 const CSRF = '{{ csrf_token() }}';
 const MOVE_BASE = '{{ url('production/approvals') }}';
 const MAT_BASE = '{{ url('production/material-requests') }}';

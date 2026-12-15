@@ -46,6 +46,12 @@ class Transaction extends Model
         return $this->hasMany(\App\TransactionSellLine::class);
     }
 
+    /** Production jobs made for this sale. */
+    public function productionJobs()
+    {
+        return $this->hasMany(\App\ProductionJob::class, 'sale_id');
+    }
+
     public function contact()
     {
         return $this->belongsTo(\App\Contact::class, 'contact_id');

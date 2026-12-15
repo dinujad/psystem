@@ -322,6 +322,10 @@ class SellController extends Controller
                             $html .= '<li><a href="'.route('delivery.create', ['transaction_id' => $row->id]).'"><i class="fas fa-shipping-fast" aria-hidden="true"></i> Send to Fardar Delivery</a></li>';
                         }
 
+                        if ($row->type == 'sell' && ($is_admin || auth()->user()->hasAnyPermission(['send_notifications', 'production.access', 'production.manager']))) {
+                            $html .= '<li><a href="'.route('production.start-job', ['sale_id' => $row->id]).'"><i class="fas fa-industry" aria-hidden="true"></i> Start production job</a></li>';
+                        }
+
                         if ($row->type == 'sell') {
                             $html .= '<li class="divider"></li>';
                             if (! $only_shipments) {

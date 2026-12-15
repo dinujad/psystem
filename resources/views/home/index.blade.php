@@ -101,6 +101,16 @@
         </div>
         @endif
 
+        @include('partials.my_tasks_card', ['mtClass' => 'tw-px-5 tw-pt-4'])
+
+        @if(!empty($teamNow))
+        @include('production.performance._style')
+        <div class="tw-px-5 tw-pt-4" id="homeTeam">@include('production.performance._home', ['team' => $teamNow])</div>
+        @include('production.performance._assign')
+        @include('partials.handover')
+        <script>Assign.live('homeTeam', {!! json_encode(route('production.performance.live').'?home=1', JSON_HEX_TAG) !!});</script>
+        @endif
+
         @if(!empty($attendanceToday))
         <div class="tw-px-5 tw-pt-4" id="home_attendance_widget" data-url="{{ url('hrm/attendance/today-board') }}">
             <a href="{{ action([\Modules\Essentials\Http\Controllers\AttendanceController::class, 'index']) }}" class="tw-block tw-no-underline" style="text-decoration:none;">
@@ -559,7 +569,7 @@
                                         <td>
                                             <span class="pw-jobs-priority" style="color:{{ \App\ProductionJob::priorityColor($job->priority) }}">{{ ucfirst($job->priority) }}</span>
                                         </td>
-                                        <td class="{{ $job->due_date && $job->due_date->isPast() ? 'pw-jobs-overdue' : '' }}">
+                                        <td class="{{ $job->isOverdue() ? 'pw-jobs-overdue' : '' }}">
                                             {{ $job->due_date ? $job->due_date->format('d M Y') : '—' }}
                                         </td>
                                         <td><a href="{{ route('production.show', $job) }}" class="pw-jobs-view">View</a></td>

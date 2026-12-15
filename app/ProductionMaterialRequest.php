@@ -12,6 +12,7 @@ class ProductionMaterialRequest extends Model
         'job_id',
         'material_id',
         'quantity',
+        'stage',
         'status',
         'requested_by',
         'notes',

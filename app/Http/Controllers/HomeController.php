@@ -100,6 +100,14 @@ class HomeController extends Controller
                 \Log::warning('home attendance widget failed: '.$e->getMessage());
             }
         }
+        $teamNow = null;
+        if ($is_admin || $user->can('production.manager')) {
+            try {
+                $teamNow = (new \App\Services\ProductionPerformance((int) $business_id))->live();
+            } catch (\Throwable $e) {
+                \Log::warning('home team widget failed: '.$e->getMessage());
+            }
+        }
         $myOt = null;
         try {
             $myOt = app(\Modules\Essentials\Utils\EssentialsUtil::class)->myOvertimeSummary((int) $user->id, (int) $business_id);
@@ -130,7 +138,7 @@ class HomeController extends Controller
 
         if (! auth()->user()->can('dashboard.data')) {
             return view('home.index', compact(
-                'is_admin', 'todoWidget', 'attendanceToday', 'myOt', 'myWork',
+                'is_admin', 'todoWidget', 'attendanceToday', 'teamNow', 'myOt', 'myWork',
                 'canSeeDueCheques', 'dueChequeCount', 'overdueChequeCount', 'dueSoonChequeCount',
                 'rawPurchaseDueCount', 'overdueCheques', 'dueSoonCheques',
                 'canSeeOutstandingPayments', 'outstandingPayments', 'outstandingPaymentsCount', 'outstandingPaymentsTotal'
@@ -284,9 +292,10 @@ class HomeController extends Controller
             ));
 
             $jobsQuery = ProductionJob::with('creator')
+                ->notCancelled()
                 ->whereIn('current_stage', $activeStages)
                 ->orderByRaw("FIELD(current_stage,'design','printing','production','quality','dispatch')")
-                ->orderByDesc('updated_at');
+                ->workOrder();
 
             if (! auth()->user()->can('send_notifications') && ! auth()->user()->can('production.access')) {
                 $allowed = ProductionStageEmployee::stagesForUser(auth()->id());
@@ -304,14 +313,14 @@ class HomeController extends Controller
                         continue;
                     }
                 }
-                $stageCounts[$stageKey] = ProductionJob::where('current_stage', $stageKey)->count();
+                $stageCounts[$stageKey] = ProductionJob::where('current_stage', $stageKey)->notCancelled()->count();
             }
         }
 
         return view('home.index', compact(
             'sells_chart_1', 'sells_chart_2', 'widgets', 'all_locations',
             'common_settings', 'is_admin', 'showProduction', 'productionStages',
-            'activeJobs', 'stageCounts', 'todoWidget', 'attendanceToday', 'myOt', 'myWork',
+            'activeJobs', 'stageCounts', 'todoWidget', 'attendanceToday', 'teamNow', 'myOt', 'myWork',
             'canSeeDueCheques', 'dueChequeCount', 'overdueChequeCount', 'dueSoonChequeCount',
             'rawPurchaseDueCount', 'overdueCheques', 'dueSoonCheques',
             'canSeeOutstandingPayments', 'outstandingPayments', 'outstandingPaymentsCount', 'outstandingPaymentsTotal'

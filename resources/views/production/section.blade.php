@@ -99,84 +99,37 @@ body.theme-admin-pro #scrollable-container .sec-head-info * {
 .sec-status.ready    { background: #dcfce7; color: #15803d; }
 
 .sec-job-body { padding: 0 18px 14px; font-size: 13px; color: #374151; }
-.sec-job-plan {
-    background: linear-gradient(180deg, {{ $stageColor }}08 0%, #f9fafb 100%);
-    border: 1px solid {{ $stageColor }}33;
-    border-radius: 10px;
-    padding: 12px 14px;
-    margin: 0 18px 14px;
-}
-.sec-job-plan-title { font-size: 11px; font-weight: 800; color: {{ $stageColor }}; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 8px; }
-.sec-plan-est { font-size: 12px; font-weight: 700; color: #374151; margin-bottom: 8px; }
-.sec-plan-notes { font-size: 12px; color: #6b7280; margin-bottom: 8px; white-space: pre-wrap; line-height: 1.45; }
-.sec-plan-team { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.sec-plan-team span { font-size: 11px; background: #fff; border: 1px solid #e5e7eb; color: #374151; padding: 3px 10px; border-radius: 20px; font-weight: 600; }
-.sec-task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.sec-task-list li {
-    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
-    background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; font-size: 12px;
-}
-.sec-task-list li span:first-child { flex: 1; min-width: 0; color: #111827; font-weight: 600; line-height: 1.4; }
-.sec-task-time { font-size: 11px; font-weight: 800; color: {{ $stageColor }}; white-space: nowrap; background: {{ $stageColor }}14; padding: 2px 8px; border-radius: 12px; }
 .sec-job-desc { background: #f9fafb; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; white-space: pre-wrap; line-height: 1.5; }
 .sec-tags     { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .sec-tag      { font-size: 10px; font-weight: 700; padding: 3px 10px; border-radius: 20px; }
 
 .sec-job-foot { padding: 12px 18px; border-top: 1px solid #f3f4f6; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.sec-action   { border: none; border-radius: 9px; padding: 8px 14px; font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; }
-.sec-action-view  { background: #ede9fe; color: #7c5cfc; }
-.sec-action-view:hover { background: #ddd6fe; color: #5b3fd9; text-decoration: none; }
-.sec-action-start { background: {{ $stageColor }}; color: #fff; }
-.sec-action-end   { background: #10b981; color: #fff; }
-.sec-action-move  { background: #059669; color: #fff; }
-.sec-action:disabled { opacity: .5; cursor: not-allowed; }
 
 .sec-empty   { text-align: center; padding: 48px 20px; background: #fff; border: 1px dashed #e5e7eb; border-radius: 14px; color: #9ca3af; }
-.sec-toast   { position: fixed; bottom: 28px; right: 24px; background: #111827; color: #fff; border-radius: 12px; padding: 12px 20px; font-size: 13px; font-weight: 600; z-index: 9999; display: none; }
-.sec-toast.show { display: block; }
 
-/* Incoming-work rating modal */
-.sec-modal-ov { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(17,24,39,.55); z-index: 100000; display: none; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; overflow-y: auto; }
-.sec-modal-ov.show { display: flex; }
-.sec-modal    { background: #fff; border-radius: 16px; width: 100%; max-width: 460px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.3); margin: auto; }
-.sec-modal-head {
-    padding: 18px 22px;
-    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, {{ $stageColor }} 100%);
-    color: #fff !important;
-    flex-shrink: 0;
-    box-shadow: inset 0 -3px 0 {{ $stageColor }};
-}
-.sec-modal-head h3 { margin: 0; font-size: 16px; font-weight: 800; color: #fff !important; }
-.sec-modal-head p  { margin: 4px 0 0; font-size: 12px; color: #fff !important; opacity: .9; }
-.sec-modal-head strong { color: #fff !important; }
-.sec-modal-body { padding: 16px 20px; overflow-y: auto; flex: 1; }
-.sec-modal-intro { font-size: 12px; color: #6b7280; margin-bottom: 14px; }
+/* Work list */
+.sec-job.urgent { border-color:#dc2626; }
+.sec-status.paused { background:#e0e7ff; color:#3730a3; }
+.sec-status.hold { background:#fee2e2; color:#991b1b; }
+.sec-job-meta { align-items:center; }
+.sec-line { margin:0 18px 10px; padding:8px 12px; border-radius:8px; background:#f3f4f6; color:#1f2937; font-size:13px; overflow-wrap:anywhere; }
+.sec-line.warn { background:#fef3c7; color:#78350f; }
+.sec-line.bad { background:#fee2e2; color:#7f1d1d; font-weight:700; }
+.sec-items { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+.sec-items span { border:1px solid #d1d5db; border-radius:8px; padding:5px 10px; font-size:13px; color:#111827; }
+.sec-tasks { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; }
+.sec-tasks label { display:flex; align-items:center; gap:10px; border:1px solid #e5e7eb; border-radius:8px; padding:9px 12px; margin:0; font-weight:600; color:#111827; cursor:pointer; }
+.sec-tasks input { width:18px; height:18px; margin:0; flex-shrink:0; }
+.sec-tasks label.done span { text-decoration:line-through; color:#4b5563; }
+.sec-tasks small { margin-left:auto; color:#4b5563; }
 
-.sec-rate-emp { border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
-.sec-rate-emp-top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.sec-rate-av  { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; color: #fff; flex-shrink: 0; background: {{ $stageColor }}; }
-.sec-rate-name { font-size: 13px; font-weight: 700; color: #111827; flex: 1; min-width: 0; }
-.sec-rate-head-tag { font-size: 9px; font-weight: 800; color: #92400e; background: #fef3c7; padding: 2px 7px; border-radius: 20px; }
-.sec-stars    { display: flex; gap: 4px; margin-bottom: 8px; }
-.sec-star     { font-size: 30px; line-height: 1; cursor: pointer; color: #d1d5db; transition: color .12s, transform .1s; user-select: none; -webkit-tap-highlight-color: transparent; }
-.sec-star:active { transform: scale(1.15); }
-.sec-star.on  { color: #f59e0b; }
-.sec-rate-emp textarea { width: 100%; border: 1px solid #d1d5db; border-radius: 9px; padding: 8px 10px; font-size: 12px; color: #374151; resize: vertical; min-height: 40px; box-sizing: border-box; font-family: inherit; }
-
-.sec-rate-empty { text-align: center; color: #9ca3af; font-size: 12px; padding: 16px; }
-.sec-modal-foot { padding: 14px 20px; display: flex; gap: 10px; justify-content: flex-end; flex-shrink: 0; border-top: 1px solid #f3f4f6; }
-.sec-modal-btn  { border: none; border-radius: 9px; padding: 10px 18px; font-size: 13px; font-weight: 700; cursor: pointer; }
-.sec-modal-btn.cancel  { background: #f3f4f6; color: #6b7280; }
-.sec-modal-btn.confirm { background: {{ $stageColor }}; color: #fff; }
-.sec-modal-btn:disabled { opacity: .6; cursor: not-allowed; }
-
-@media (max-width: 520px) {
-    .sec-modal-ov { padding: 0; align-items: stretch; }
-    .sec-modal { max-width: none; max-height: 100vh; height: 100vh; border-radius: 0; margin: 0; }
-    .sec-modal-foot { flex-direction: column-reverse; }
-    .sec-modal-btn { width: 100%; padding: 12px; }
-    .sec-star { font-size: 34px; gap: 8px; }
-}
+.pj-btn { display:inline-flex; align-items:center; min-height:38px; border:1px solid #d1d5db; background:#fff; color:#1f2937; border-radius:9px; padding:8px 14px; font-size:13px; font-weight:700; cursor:pointer; text-decoration:none; }
+.pj-btn:hover, .pj-btn:focus { background:#f3f4f6; color:#111827; text-decoration:none; }
+.pj-btn.main { background:#1d4ed8; border-color:#1d4ed8; color:#fff; }
+.pj-btn.main:hover, .pj-btn.main:focus { background:#1e40af; color:#fff; }
+.pj-btn.quiet { border-color:transparent; background:none; color:#b91c1c; }
+.pj-btn:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
+.pj-wait { background:#fef3c7; color:#78350f; border-radius:9px; padding:9px 13px; font-size:13px; font-weight:700; }
 </style>
 @endsection
 
@@ -206,6 +159,13 @@ body.theme-admin-pro #scrollable-container .sec-head-info * {
     </div>
 
     @include('partials.my_attendance_card')
+    @include('partials.my_tasks_card')
+    @if($waitingRatings)
+    <div style="background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:16px;margin-bottom:16px;font-size:14px;color:#1f2937;">
+        <b style="font-size:15px;color:#111827;">Finished jobs: rate everybody who worked on them ({{ count($waitingRatings) }})</b>
+        @include('production.performance._final')
+    </div>
+    @endif
 
     @if(count($myStages) > 1)
     <div class="sec-nav">
@@ -216,17 +176,17 @@ body.theme-admin-pro #scrollable-container .sec-head-info * {
     @endif
 
     <div class="sec-tabs">
-        @foreach(['all' => 'All', 'new' => 'New', 'progress' => 'In Progress', 'ready' => 'Ready to Move'] as $key => $label)
+        @foreach(['all' => 'All', 'new' => 'New', 'progress' => 'In progress', 'ready' => 'Ready to move', 'hold' => 'On hold', 'coming' => 'Coming here', 'sent' => 'Sent on'] as $key => $label)
         <a href="{{ route('production.section', ['stage' => $stage, 'filter' => $key, 'q' => $search]) }}"
            class="sec-tab {{ $filter === $key ? 'active' : '' }}">
-            {{ $label }}<span class="cnt">({{ $stats[$key === 'all' ? 'total' : $key] }})</span>
+            {{ $label }}<span class="cnt">({{ $stats[$key] }})</span>
         </a>
         @endforeach
     </div>
 
     <form method="GET" action="{{ route('production.section', $stage) }}" class="sec-bar">
         @if($filter !== 'all')<input type="hidden" name="filter" value="{{ $filter }}">@endif
-        <input type="text" name="q" placeholder="Search job, customer, number…" value="{{ $search }}">
+        <input type="text" name="q" placeholder="Search job, customer, number…" value="{{ $search }}" aria-label="Search jobs">
         <button type="submit" class="sec-btn">Search</button>
         @if($search)
         <a href="{{ route('production.section', ['stage' => $stage, 'filter' => $filter !== 'all' ? $filter : null]) }}" class="sec-btn outline">Clear</a>
@@ -239,348 +199,117 @@ body.theme-admin-pro #scrollable-container .sec-head-info * {
     <div class="sec-list">
         @forelse($jobs as $job)
         @php
-            $record = $openStages->get($job->id);
-            if (! $record || ! $record->task_started_at) {
-                $status = 'new'; $statusLabel = 'Not Started';
-            } elseif (! $record->task_ended_at) {
-                $status = 'progress'; $statusLabel = 'In Progress';
-            } else {
-                $status = 'ready'; $statusLabel = 'Task Done';
-            }
+            $record = $elsewhere ? null : $openStages->get($job->id);
+            $work = $elsewhere ? null : $workStatus[$job->id];
+            $workLabels = ['new' => 'Not started', 'progress' => 'In progress', 'paused' => 'Paused', 'ready' => 'Work done', 'hold' => 'On hold'];
             $priColor = \App\ProductionJob::priorityColor($job->priority);
-            $isOverdue = $job->due_date && $job->due_date->isPast();
             $plan = $job->sectionPlans->firstWhere('stage', $stage);
             $stageTasks = $job->tasks->where('stage', $stage);
             $stageAssignees = $job->assignments->where('stage', $stage);
-            $hasSectionPlan = ($plan && ($plan->estimated_minutes || $plan->notes)) || $stageTasks->count() || $stageAssignees->count();
+            $working = $record ? $record->sessions->whereNull('ended_at') : collect();
+            $jobDue = $dues[$job->id] ?? null;
         @endphp
-        <div class="sec-job" data-job-id="{{ $job->id }}" data-status="{{ $status }}">
+        <div class="sec-job {{ $job->priority === 'urgent' && $work !== 'hold' ? 'urgent' : '' }}">
             <div class="sec-job-head">
                 <div style="flex:1;min-width:0;">
                     <div class="sec-job-num">{{ $job->job_number }}</div>
                     <div class="sec-job-title">{{ $job->title }}</div>
                     <div class="sec-job-meta">
-                        <span>👤 {{ $job->customer_name }}</span>
-                        @if($job->customer_phone)<span>📱 {{ $job->customer_phone }}</span>@endif
+                        <span class="sec-tag" style="background:{{ $priColor }}22;color:#111827;border:1px solid {{ $priColor }};">{{ ucfirst($job->priority) }}</span>
+                        <span>{{ $job->customer_name }}</span>
+                        @if($job->customer_phone)<span>{{ $job->customer_phone }}</span>@endif
                         @if($job->due_date)
-                        <span style="{{ $isOverdue ? 'color:#ef4444;font-weight:700;' : '' }}">📅 {{ $job->due_date->format('d M Y') }}</span>
+                        <span style="{{ $job->isOverdue() ? 'color:#b91c1c;font-weight:700;' : '' }}">Due {{ $job->due_date->isToday() ? 'today' : $job->due_date->format('d M Y') }}{{ $job->isOverdue() ? ' (late)' : '' }}</span>
                         @endif
                         @if($plan && $plan->estimated_minutes)
-                        <span>⏱ Est. {{ $plan->formattedEstimate() }}</span>
+                        <span>Estimate {{ $plan->formattedEstimate() }}</span>
                         @endif
-                        @if($stageTasks->count())
-                        <span>📋 {{ $stageTasks->count() }} task{{ $stageTasks->count() > 1 ? 's' : '' }}</span>
-                        @endif
-                        @if($stageAssignees->count())
-                        <span title="Assigned for this job">👥 {{ $stageAssignees->count() }} assigned</span>
-                        @endif
-                        <span>🕐 {{ $job->created_at->format('d M, h:i A') }}</span>
                     </div>
                 </div>
-                <span class="sec-status {{ $status }}" data-status-badge>{{ $statusLabel }}</span>
+                @if($elsewhere)
+                <span class="sec-status new">{{ $job->status === 'hold' ? 'On hold in ' : 'In ' }}{{ $stages[$job->current_stage] }}</span>
+                @else
+                <span class="sec-status {{ $work }}">{{ $workLabels[$work] }}</span>
+                @endif
             </div>
 
-            @if($hasSectionPlan)
-            <div class="sec-job-plan">
-                <div class="sec-job-plan-title">Work for {{ $stageLabel }}</div>
-                @if($plan && $plan->estimated_minutes)
-                <div class="sec-plan-est">⏱ Section estimate: {{ $plan->formattedEstimate() }}</div>
-                @endif
-                @if($plan && $plan->notes)
-                <div class="sec-plan-notes">{{ $plan->notes }}</div>
-                @endif
-                @if($stageAssignees->count())
-                <div class="sec-plan-team">
-                    @foreach($stageAssignees as $a)
-                    <span>{{ \App\ProductionJobAssignment::userDisplayName($a->user) }}</span>
+            @if($work === 'hold')
+            <div class="sec-line warn">{{ \App\Services\ProductionFlow::HOLD_REASONS[$job->hold_reason] ?? 'On hold' }}{{ $job->status_note ? ': '.$job->status_note : '' }}@if($job->status_at) (since {{ $job->status_at->format('d M') }})@endif</div>
+            @endif
+            @if($record && $record->is_rework)
+            <div class="sec-line bad">{{ $record->notes }}</div>
+            @elseif($record && $record->notes)
+            <div class="sec-line">Note: {{ $record->notes }}</div>
+            @endif
+            @if($jobDue && $jobDue['to_collect'] > 0)
+            <div class="sec-line bad">Rs. {{ number_format($jobDue['to_collect'], 2) }} still unpaid on invoice {{ $jobDue['invoice_no'] }}.</div>
+            @endif
+            @if($working->isNotEmpty())
+            <div class="sec-line">Working now: {{ $working->map(fn ($s) => \App\ProductionJobAssignment::userDisplayName($s->user))->unique()->implode(', ') }}</div>
+            @endif
+
+            <div class="sec-job-body">
+                @if($job->items->isNotEmpty())
+                <div class="sec-items">
+                    @foreach($job->items as $item)
+                    <span>{{ $item->name }} <b>× {{ (float) $item->quantity }}</b></span>
                     @endforeach
                 </div>
                 @endif
-                @if($stageTasks->count())
-                <ul class="sec-task-list">
-                    @foreach($stageTasks as $t)
-                    <li>
-                        <span>{{ $t->title }}</span>
-                        @if($t->formattedEstimate())
-                        <span class="sec-task-time">{{ $t->formattedEstimate() }}</span>
-                        @else
-                        <span class="sec-task-time" style="opacity:.45;font-weight:600;">—</span>
-                        @endif
-                    </li>
-                    @endforeach
-                </ul>
+                @if($plan && $plan->notes)
+                <div class="sec-job-desc">{{ $plan->notes }}</div>
                 @endif
-            </div>
-            @endif
-
-            @if($job->description || $job->google_drive_url || $job->files->count())
-            <div class="sec-job-body">
                 @if($job->description)
                 <div class="sec-job-desc">{{ $job->description }}</div>
                 @endif
+                @if($stageAssignees->count())
+                <div style="margin-bottom:10px;">For: {{ $stageAssignees->map(fn ($a) => \App\ProductionJobAssignment::userDisplayName($a->user))->implode(', ') }}</div>
+                @endif
+                @if($stageTasks->count())
+                <div class="sec-tasks">
+                    @foreach($stageTasks as $t)
+                    <label class="{{ $t->is_completed ? 'done' : '' }}">
+                        <input type="checkbox" @checked($t->is_completed) @disabled($elsewhere || $work === 'hold') onchange="this.disabled=true;Prod.task({{ $job->id }}, {{ $t->id }})">
+                        <span>{{ $t->title }}</span>
+                        @if($t->formattedEstimate())<small>{{ $t->formattedEstimate() }}</small>@endif
+                    </label>
+                    @endforeach
+                </div>
+                @endif
+                @if($job->google_drive_url || $job->files->count())
                 <div class="sec-tags">
-                    <span class="sec-tag" style="background:{{ $priColor }}22;color:{{ $priColor }};">{{ ucfirst($job->priority) }}</span>
                     @if($job->google_drive_url)
-                    <a href="{{ $job->google_drive_url }}" target="_blank" class="sec-tag" style="background:#dcfce7;color:#15803d;text-decoration:none;">Google Drive ↗</a>
+                    <a href="{{ $job->google_drive_url }}" target="_blank" rel="noopener" class="sec-tag" style="background:#dcfce7;color:#166534;">Google Drive</a>
                     @endif
                     @if($job->files->count())
-                    <span class="sec-tag" style="background:#e0e7ff;color:#4f46e5;">📎 {{ $job->files->count() }} files</span>
+                    <span class="sec-tag" style="background:#e0e7ff;color:#3730a3;">{{ $job->files->count() }} {{ $job->files->count() === 1 ? 'file' : 'files' }}</span>
                     @endif
                 </div>
+                @endif
             </div>
-            @endif
 
             <div class="sec-job-foot">
-                <a href="{{ route('production.show', $job) }}" class="sec-action sec-action-view">Open Job →</a>
-
-                @php $jobPending = isset($pendingApprovals) ? $pendingApprovals->get($job->id) : null; @endphp
-                @if($jobPending)
-                <span class="sec-action" style="background:#fef3c7;color:#92400e;cursor:default;">⏳ Awaiting Manager Approval</span>
-                @elseif($status === 'new')
-                <button type="button" class="sec-action sec-action-start" onclick="beginStart({{ $job->id }}, this)">▶ Start Task</button>
-                @elseif($status === 'progress')
-                <button type="button" class="sec-action sec-action-end" onclick="endTask({{ $job->id }}, this)">⏹ End Task</button>
-                @elseif($nextStage)
-                <button type="button" class="sec-action sec-action-move" onclick="moveJob({{ $job->id }}, this)">
-                    → {{ !empty($isProductionManager) ? 'Move to' : 'Request Move to' }} {{ $nextStageLabel }}
-                </button>
+                <a href="{{ route('production.show', $job) }}" class="pj-btn">Open</a>
+                @if(! $elsewhere)
+                    @include('production.partials._job_buttons', ['request' => $pendingApprovals->get($job->id)])
                 @endif
             </div>
         </div>
         @empty
         <div class="sec-empty">
-            <div style="font-size:32px;margin-bottom:8px;">📭</div>
-            <strong>No jobs in this section</strong>
-            <div style="margin-top:6px;font-size:12px;">New jobs will appear here when they arrive in {{ $stageLabel }}.</div>
+            <strong>{{ $filter === 'all' ? 'No jobs in this section' : 'No jobs in this list' }}</strong>
+            <div style="margin-top:6px;font-size:13px;">New jobs show here when they arrive in {{ $stageLabel }}.</div>
         </div>
         @endforelse
     </div>
 </div>
-
-<div id="secToast" class="sec-toast"></div>
-
-@if($prevStage)
-<div class="sec-modal-ov" id="rateModal">
-    <div class="sec-modal">
-        <div class="sec-modal-head">
-            <h3>Rate incoming work</h3>
-            <p>Rate each <strong>{{ $prevStageLabel }}</strong> team member for the work you received.</p>
-        </div>
-        <div class="sec-modal-body">
-            @if($prevStageEmployees->isEmpty())
-            <div class="sec-rate-empty">No team members found in {{ $prevStageLabel }} to rate. You can start the task directly.</div>
-            @else
-            <div class="sec-modal-intro">Give each person a star rating (optional). Add a comment if you like.</div>
-            @foreach($prevStageEmployees as $emp)
-            <div class="sec-rate-emp" data-user-id="{{ $emp['user_id'] }}">
-                <div class="sec-rate-emp-top">
-                    <div class="sec-rate-av">{{ $emp['initials'] }}</div>
-                    <div class="sec-rate-name">{{ $emp['name'] }}</div>
-                    @if($emp['is_head'])<span class="sec-rate-head-tag">Head</span>@endif
-                </div>
-                <div class="sec-stars" data-stars>
-                    @for($i = 1; $i <= 5; $i++)
-                    <span class="sec-star" data-val="{{ $i }}">&#9733;</span>
-                    @endfor
-                </div>
-                <textarea data-comment placeholder="Comment for {{ $emp['name'] }} (optional)"></textarea>
-            </div>
-            @endforeach
-            @endif
-        </div>
-        <div class="sec-modal-foot">
-            <button type="button" class="sec-modal-btn cancel" id="rateSkip">Skip &amp; Start</button>
-            <button type="button" class="sec-modal-btn confirm" id="rateConfirm">Save &amp; Start Task</button>
-        </div>
-    </div>
-</div>
-@endif
+@include('production.partials._actions')
+@include('partials.handover')
 @endsection
 
 @section('javascript')
 @include('partials.my_attendance_script')
 <script>
-const CSRF = '{{ csrf_token() }}';
-const TASK_START = '{{ url('production') }}';
-const NEXT_STAGE = @json($nextStageLabel);
-const HAS_PREV_STAGE = @json((bool) $prevStage);
-
-function toast(msg, isError) {
-    const t = document.getElementById('secToast');
-    t.textContent = msg;
-    t.style.background = isError ? '#ef4444' : '#111827';
-    t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 2800);
-}
-
-function updateJobRow(jobId, newStatus) {
-    const row = document.querySelector(`.sec-job[data-job-id="${jobId}"]`);
-    if (!row) return;
-    row.dataset.status = newStatus;
-    const badge = row.querySelector('[data-status-badge]');
-    const foot = row.querySelector('.sec-job-foot');
-    const labels = { new: 'Not Started', progress: 'In Progress', ready: 'Task Done' };
-    if (badge) {
-        badge.className = 'sec-status ' + newStatus;
-        badge.textContent = labels[newStatus] || newStatus;
-    }
-    if (!foot) return;
-    const viewBtn = foot.querySelector('.sec-action-view');
-    foot.innerHTML = '';
-    if (viewBtn) foot.appendChild(viewBtn);
-    if (newStatus === 'new') {
-        foot.insertAdjacentHTML('beforeend', `<button type="button" class="sec-action sec-action-start" onclick="beginStart(${jobId}, this)">▶ Start Task</button>`);
-    } else if (newStatus === 'progress') {
-        foot.insertAdjacentHTML('beforeend', `<button type="button" class="sec-action sec-action-end" onclick="endTask(${jobId}, this)">⏹ End Task</button>`);
-    } else if (@json((bool) $nextStage)) {
-        const moveLabel = {{ !empty($isProductionManager) ? 'true' : 'false' }} ? 'Move to' : 'Request Move to';
-        foot.insertAdjacentHTML('beforeend', `<button type="button" class="sec-action sec-action-move" onclick="moveJob(${jobId}, this)">→ ${moveLabel} ${NEXT_STAGE}</button>`);
-    }
-}
-
-// ── Incoming-work rating modal ──────────────────────────────────────────
-let rateJobId = null;
-let rateBtn = null;
-
-const rateModal = document.getElementById('rateModal');
-
-// Move modal to <body> so position:fixed centers against the viewport
-// (a transformed ancestor would otherwise offset it).
-if (rateModal && rateModal.parentElement !== document.body) {
-    document.body.appendChild(rateModal);
-}
-
-function beginStart(jobId, btn) {
-    // First section (no previous work) → start immediately.
-    if (!HAS_PREV_STAGE || !rateModal) { startTask(jobId, btn); return; }
-
-    rateJobId = jobId;
-    rateBtn = btn;
-
-    // Reset all employee rows.
-    rateModal.querySelectorAll('.sec-rate-emp').forEach(row => {
-        row.dataset.rating = '';
-        row.querySelectorAll('.sec-star').forEach(s => s.classList.remove('on'));
-        const cmt = row.querySelector('[data-comment]');
-        if (cmt) cmt.value = '';
-    });
-
-    rateModal.classList.add('show');
-}
-
-function closeRateModal() {
-    rateModal?.classList.remove('show');
-}
-
-function collectRatings() {
-    const ratings = [];
-    rateModal.querySelectorAll('.sec-rate-emp').forEach(row => {
-        const rating = parseInt(row.dataset.rating || '0', 10);
-        if (!rating) return;
-        const comment = row.querySelector('[data-comment]')?.value.trim() || '';
-        ratings.push({
-            rated_user_id: parseInt(row.dataset.userId, 10),
-            rating: rating,
-            comment: comment
-        });
-    });
-    return ratings;
-}
-
-if (rateModal) {
-    rateModal.querySelectorAll('.sec-rate-emp').forEach(row => {
-        const stars = row.querySelectorAll('.sec-star');
-        const paint = val => stars.forEach(s => s.classList.toggle('on', parseInt(s.dataset.val, 10) <= val));
-        stars.forEach(star => {
-            star.addEventListener('mouseenter', () => paint(parseInt(star.dataset.val, 10)));
-            star.addEventListener('mouseleave', () => paint(parseInt(row.dataset.rating || '0', 10)));
-            star.addEventListener('click', () => {
-                const val = parseInt(star.dataset.val, 10);
-                // Tap same star again to clear.
-                row.dataset.rating = (parseInt(row.dataset.rating || '0', 10) === val) ? '' : String(val);
-                paint(parseInt(row.dataset.rating || '0', 10));
-            });
-        });
-    });
-
-    rateModal.addEventListener('click', function (e) {
-        if (e.target === this) closeRateModal();
-    });
-
-    document.getElementById('rateSkip')?.addEventListener('click', () => {
-        closeRateModal();
-        startTask(rateJobId, rateBtn);
-    });
-
-    document.getElementById('rateConfirm')?.addEventListener('click', () => {
-        const ratings = collectRatings();
-        closeRateModal();
-        startTask(rateJobId, rateBtn, ratings);
-    });
-}
-
-function startTask(jobId, btn, ratings) {
-    if (btn) btn.disabled = true;
-    const payload = {};
-    if (ratings && ratings.length) payload.ratings = ratings;
-
-    fetch(`${TASK_START}/${jobId}/task/start`, {
-        method: 'POST',
-        headers: { 'X-CSRF-TOKEN': CSRF, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(payload)
-    })
-    .then(r => r.json())
-    .then(d => {
-        if (!d.success) { toast(d.message || 'Failed.', true); if (btn) btn.disabled = false; return; }
-        toast(d.rated ? 'Ratings saved — task started!' : 'Task started!');
-        updateJobRow(jobId, 'progress');
-    })
-    .catch(() => { toast('Request failed.', true); if (btn) btn.disabled = false; });
-}
-
-function endTask(jobId, btn) {
-    btn.disabled = true;
-    fetch(`${TASK_START}/${jobId}/task/end`, {
-        method: 'POST',
-        headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' }
-    })
-    .then(r => r.json())
-    .then(d => {
-        if (!d.success) { toast(d.message || 'Failed.', true); btn.disabled = false; return; }
-        toast('Task completed!');
-        updateJobRow(jobId, 'ready');
-    })
-    .catch(() => { toast('Request failed.', true); btn.disabled = false; });
-}
-
-function moveJob(jobId, btn) {
-    const isManager = {{ !empty($isProductionManager) ? 'true' : 'false' }};
-    const msg = isManager
-        ? ('Move this job to ' + NEXT_STAGE + '?')
-        : ('Send move request to Production Manager for ' + NEXT_STAGE + '?');
-    if (!confirm(msg)) return;
-    btn.disabled = true;
-    fetch(`${TASK_START}/${jobId}/advance`, {
-        method: 'POST',
-        headers: { 'X-CSRF-TOKEN': CSRF, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ notes: 'Moved from section dashboard.' })
-    })
-    .then(r => r.json())
-    .then(d => {
-        if (!d.success) { toast(d.message || 'Failed.', true); btn.disabled = false; return; }
-        if (d.pending) {
-            toast(d.message || 'Request sent to Production Manager');
-            setTimeout(() => location.reload(), 800);
-            return;
-        }
-        toast('Job moved to ' + (d.stage_label || 'next section') + '!');
-        document.querySelector(`.sec-job[data-job-id="${jobId}"]`)?.remove();
-        const list = document.querySelector('.sec-list');
-        if (list && !list.querySelector('.sec-job')) {
-            list.innerHTML = '<div class="sec-empty"><div style="font-size:32px;margin-bottom:8px;">📭</div><strong>No jobs in this filter</strong></div>';
-        }
-    })
-    .catch(() => { toast('Request failed.', true); btn.disabled = false; });
-}
+Prod.live({!! json_encode('stage='.$stage) !!});
 </script>
 @endsection

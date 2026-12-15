@@ -56,6 +56,8 @@ body.theme-admin-pro #scrollable-container .pteam-hero strong {
 .pteam-head-missing { color:#b45309; font-weight:600; }
 .pteam-member.is-head { border-color:#fbbf24; background:#fffbeb; }
 .pteam-head-tag { font-size:10px; font-weight:800; color:#92400e; background:#fef3c7; padding:2px 8px; border-radius:20px; margin-left:6px; }
+.pteam-login { background:#fff; color:#1f2937; border:1px solid #d1d5db; border-radius:8px; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap; }
+.pteam-login:hover { background:#f3f4f6; }
 .pteam-make-head { background:#fef3c7; color:#92400e; border:none; border-radius:8px; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap; }
 .pteam-make-head:hover { background:#fde68a; }
 .pteam-make-head.is-current { background:#fbbf24; color:#fff; cursor:default; }
@@ -74,7 +76,7 @@ body.theme-admin-pro #scrollable-container .pteam-hero strong {
 
     <div class="pteam-hero">
         <h1>Production Team & Sections</h1>
-        <p>Assign employees to each section and set a <strong>Section Head</strong> for each. The head receives WhatsApp job alerts when work arrives in their section.</p>
+        <p>Assign employees to each section. When a job arrives, the people chosen for it get a WhatsApp message, or the whole section when nobody is chosen. The <strong>Section Head</strong> always sees every job of the section.</p>
     </div>
 
     <div class="pteam-grid">
@@ -119,7 +121,7 @@ body.theme-admin-pro #scrollable-container .pteam-hero strong {
                     <span class="pteam-head-wa">📱 {{ $sectionHead->whatsapp_number }}</span>
                     @endif
                     @else
-                    <span class="pteam-head-missing">⚠ Set a section head — job alerts go to the head's WhatsApp</span>
+                    <span class="pteam-head-missing">No section head yet. The head sees every job of the section.</span>
                     @endif
                 </div>
 
@@ -145,6 +147,7 @@ body.theme-admin-pro #scrollable-container .pteam-hero strong {
                         <button type="button" class="pteam-make-head{{ $member->is_head ? ' is-current' : '' }}" data-id="{{ $member->id }}" @if($member->is_head) disabled @endif>
                             {{ $member->is_head ? 'Head' : 'Make Head' }}
                         </button>
+                        <button type="button" class="pteam-login" data-id="{{ $member->id }}">New password</button>
                         <button type="button" class="pteam-remove" data-id="{{ $member->id }}">Remove</button>
                     </div>
                     @empty
@@ -158,6 +161,18 @@ body.theme-admin-pro #scrollable-container .pteam-hero strong {
 </div>
 
 <div id="pteamToast" class="pteam-toast"></div>
+<div id="ptGive" role="dialog" aria-modal="true" aria-labelledby="ptGiveTitle" style="display:none;position:fixed;inset:0;background:rgba(17,24,39,.55);z-index:100000;align-items:center;justify-content:center;padding:16px;">
+    <div style="background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:90vh;overflow-y:auto;padding:20px 22px;font-size:14px;color:#111827;">
+        <h3 id="ptGiveTitle" style="margin:0 0 8px;font-size:17px;font-weight:800;">This person has open jobs</h3>
+        <ul id="ptGiveJobs" style="padding-left:18px;margin:0 0 14px;max-height:180px;overflow-y:auto;"></ul>
+        <label style="display:block;font-weight:700;margin-bottom:6px;">Give them to<select id="ptGiveTo" class="form-control" style="margin-top:5px;"></select></label>
+        <p style="color:#4b5563;font-size:12px;">A running timer of this person in this section stops now.</p>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+            <button type="button" class="btn btn-default" id="ptGiveNo">Close</button>
+            <button type="button" class="btn btn-primary" id="ptGiveYes">Remove and give jobs</button>
+        </div>
+    </div>
+</div>
 @endsection
 
 @section('javascript')
@@ -193,6 +208,7 @@ function memberHtml(member, color) {
             ${wa}
         </div>
         <button type="button" class="pteam-make-head${headBtnClass}" data-id="${member.id}"${headBtnDisabled}>${headBtnLabel}</button>
+        <button type="button" class="pteam-login" data-id="${member.id}">New password</button>
         <button type="button" class="pteam-remove" data-id="${member.id}">Remove</button>
     </div>`;
 }
@@ -255,7 +271,7 @@ document.addEventListener('click', function (e) {
             if (waInput) waInput.value = '';
             updateCount(card);
             toast(d.whatsapp_sent
-                ? 'Employee added! Login credentials sent via WhatsApp.'
+                ? (d.new_login ? 'Employee added. Login details sent on WhatsApp.' : 'Employee added and told on WhatsApp. Their password is the same as before.')
                 : 'Employee added, but WhatsApp failed: ' + (d.whatsapp_message || 'check WhatsApp service.'));
         })
         .catch(() => toast('Request failed.', true))
@@ -301,9 +317,21 @@ document.addEventListener('click', function (e) {
                     <span class="pteam-head-name">${d.head.name}</span>
                     ${d.head.whatsapp_number ? `<span class="pteam-head-wa">📱 ${d.head.whatsapp_number}</span>` : ''}`;
             }
-            toast('Section head updated — job alerts will go to this WhatsApp.');
+            toast('Section head updated.');
         })
         .catch(() => toast('Request failed.', true));
+        return;
+    }
+
+    const loginBtn = e.target.closest('.pteam-login');
+    if (loginBtn) {
+        if (!confirm('Make a new password for this employee? The old one stops working. The new one is sent on WhatsApp.')) return;
+        loginBtn.disabled = true;
+        fetch(REMOVE_URL + '/' + loginBtn.dataset.id + '/reset-login', { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } })
+        .then(r => r.json())
+        .then(d => { if (!d.success) { toast(d.message || 'Failed.', true); } else if (d.message.includes('failed')) { alert(d.message); } else { toast(d.message); } })
+        .catch(() => toast('Request failed.', true))
+        .finally(() => { loginBtn.disabled = false; });
         return;
     }
 
@@ -311,23 +339,38 @@ document.addEventListener('click', function (e) {
     if (!btn) return;
     if (!confirm('Remove this employee from the section?')) return;
 
-    const id = btn.dataset.id;
-    const card = btn.closest('.pteam-card');
+    removeMember(btn.dataset.id, {});
+});
+
+function removeMember(id, data) {
+    const box = document.getElementById('ptGive');
     fetch(REMOVE_URL + '/' + id, {
         method: 'DELETE',
-        headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' }
+        headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
     })
     .then(r => r.json())
     .then(d => {
-        if (!d.success) { toast('Failed to remove.', true); return; }
-        const row = btn.closest('.pteam-member');
-        row.remove();
-        updateCount(card);
-        toast('Removed.');
+        if (d.confirm) {
+            const list = document.getElementById('ptGiveJobs');
+            const to = document.getElementById('ptGiveTo');
+            list.innerHTML = '';
+            d.jobs.forEach(text => { const li = document.createElement('li'); li.textContent = text; list.appendChild(li); });
+            to.innerHTML = '';
+            to.add(new Option('Everybody in this section', ''));
+            d.team.forEach(p => to.add(new Option(p.name, p.id)));
+            document.getElementById('ptGiveYes').onclick = () => removeMember(id, { confirmed: true, to: to.value || null });
+            document.getElementById('ptGiveNo').onclick = () => { box.style.display = 'none'; };
+            box.style.display = 'flex';
+            to.focus();
+            return;
+        }
+        if (!d.success) { toast(d.message || 'Failed to remove.', true); return; }
+        toast(d.message || 'Removed.');
         location.reload();
     })
     .catch(() => toast('Request failed.', true));
-});
+}
 
 } // __pteamInit
 </script>

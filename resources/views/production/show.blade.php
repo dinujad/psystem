@@ -159,41 +159,32 @@ body.theme-admin-pro .pjob-mat-qty-input {
 .pjob-mat-add-btn { background: #7c5cfc; color: #fff; border: none; border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 700; cursor: pointer; }
 
 /* ── QC Rating stars ─────────────────────────────────────────── */
-.qc-stars { display: flex; gap: 3px; }
-.qc-star  { font-size: 20px; cursor: pointer; line-height: 1; color: #d1d5db; transition: color .1s; }
-.qc-star.filled { color: #f59e0b; }
 .qc-rating-display { display: inline-flex; align-items: center; gap: 4px; }
 .qc-star-display   { font-size: 16px; }
 .qc-star-display.filled { color: #f59e0b; }
 .qc-star-display.empty  { color: #d1d5db; }
 
-/* ── Advance modal fields ────────────────────────────────────── */
-.adv-field      { margin-bottom: 14px; }
-.adv-field label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #374151; margin-bottom: 5px; }
-.adv-field input, .adv-field textarea, .adv-field select {
-    width: 100%;
-    border: 1px solid #d1d5db;
-    border-radius: 8px;
-    padding: 9px 12px;
-    font-size: 13px;
-    color: #111827;
-    background: #fff;
-    box-sizing: border-box;
-    outline: none;
-}
-.adv-field input::placeholder, .adv-field textarea::placeholder { color: #9ca3af; }
-.adv-field input:focus, .adv-field textarea:focus {
-    border-color: #7c5cfc;
-    box-shadow: 0 0 0 3px rgba(124, 92, 252, 0.12);
-}
-body.theme-admin-pro #advanceModal .adv-field input,
-body.theme-admin-pro #advanceModal .adv-field textarea,
-body.theme-admin-pro #advanceModal .adv-field select {
-    background: #fff !important;
-    background-color: #fff !important;
-    color: #111827 !important;
-    border-color: #d1d5db !important;
-}
+.pj-btn { display:inline-flex; align-items:center; min-height:38px; border:1px solid #d1d5db; background:#fff; color:#1f2937; border-radius:9px; padding:8px 14px; font-size:13px; font-weight:700; cursor:pointer; text-decoration:none; }
+.pj-btn:hover, .pj-btn:focus { background:#f3f4f6; color:#111827; text-decoration:none; }
+.pj-btn.main { background:#1d4ed8; border-color:#1d4ed8; color:#fff; }
+.pj-btn.main:hover, .pj-btn.main:focus { background:#1e40af; color:#fff; }
+.pj-btn.quiet { border-color:transparent; background:none; color:#b91c1c; }
+.pj-btn:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
+.pj-wait { background:#fef3c7; color:#78350f; border-radius:9px; padding:9px 13px; font-size:13px; font-weight:700; }
+.pjob-hero .pj-btn.quiet { color:#fecaca; }
+.pjob-hero .pj-btn.quiet:hover { background:rgba(255,255,255,.15); color:#fff; }
+.pjob-state { position:relative; z-index:1; margin-top:14px; background:#fef3c7; color:#78350f; border-radius:10px; padding:10px 14px; font-size:14px; overflow-wrap:anywhere; }
+.pjob-plain { margin:0; font-size:13px; color:#4b5563; }
+.pjob-line { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid #f3f4f6; font-size:13px; color:#111827; }
+.pjob-line > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
+.pjob-line > a { flex:1; }
+.pjob-line small { display:block; font-size:12px; color:#4b5563; }
+.pjob-task { display:flex; align-items:center; gap:10px; border:1px solid #e5e7eb; border-radius:8px; padding:9px 12px; margin:0; font-size:13px; font-weight:600; color:#111827; cursor:pointer; }
+.pjob-task input { width:18px; height:18px; margin:0; flex-shrink:0; }
+.pjob-task.done span { text-decoration:line-through; color:#4b5563; }
+.pjob-task small { margin-left:auto; color:#4b5563; }
+.pjob-pick { display:block; width:100%; text-align:left; margin-top:6px; border:1px solid #d1d5db; background:#fff; border-radius:8px; padding:9px 12px; font-size:13px; color:#111827; }
+.pjob-pick:hover { background:#eff6ff; border-color:#1d4ed8; }
 </style>
 @endsection
 
@@ -228,20 +219,24 @@ body.theme-admin-pro #advanceModal .adv-field select {
                 </div>
             </div>
         </div>
+        @if($job->status !== 'active')
+        <div class="pjob-state">
+            <b>{{ $job->status === 'cancelled' ? 'Cancelled' : 'On hold' }}</b>
+            {{ $job->status === 'hold' ? (\App\Services\ProductionFlow::HOLD_REASONS[$job->hold_reason] ?? '') : '' }}{{ $job->status_note ? ($job->status === 'hold' ? ': ' : '').$job->status_note : '' }}
+            @if($job->status_at) ({{ $job->status_at->format('d M Y, h:i A') }}) @endif
+        </div>
+        @elseif($currentStageRecord && $currentStageRecord->is_rework)
+        <div class="pjob-state">{{ $currentStageRecord->notes }}</div>
+        @endif
 
         {{-- Pipeline progress bar --}}
         <div class="pjob-pipeline" style="margin-top:20px;">
-            @php $stageKeys = array_keys($stages); $hitCurrent = false; @endphp
-            @foreach($stages as $sk => $sl)
-            @php
-                if ($sk === $job->current_stage) $hitCurrent = true;
-                $isDone   = ! $hitCurrent || $sk === $job->current_stage;
-                $isActive = $sk === $job->current_stage;
-                $isPast   = ! $isActive && array_search($sk, $stageKeys) < array_search($job->current_stage, $stageKeys);
-            @endphp
+            @php $route = $job->routeStages(); $currentAt = array_search($job->current_stage, $route, true); @endphp
+            @foreach($route as $n => $sk)
+            @php $sl = $stages[$sk]; $isActive = $n === $currentAt; $isPast = $n < $currentAt; @endphp
             <div class="pjob-pip-step">
                 <div class="pjob-pip-dot {{ $isPast ? 'done' : ($isActive ? 'active' : '') }}">
-                    @if($isPast) ✓ @else {{ array_search($sk, $stageKeys) + 1 }} @endif
+                    @if($isPast) ✓ @else {{ $n + 1 }} @endif
                 </div>
                 <div class="pjob-pip-label {{ $isActive ? 'active' : '' }}">{{ $sl }}</div>
             </div>
@@ -253,37 +248,15 @@ body.theme-admin-pro #advanceModal .adv-field select {
 
         {{-- Action buttons --}}
         <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;">
-            @if(!empty($pendingApproval))
-            <div style="width:100%;background:#fef3c7;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:600;color:#92400e;">
-                ⏳ Move request pending Production Manager approval
-                (to {{ $stages[$pendingApproval->to_stage] ?? $pendingApproval->to_stage }})
-                @if(!empty($isProductionManager))
-                — <a href="{{ route('production.manager') }}" style="color:#1d4ed8;font-weight:800;">Open dashboard</a>
-                @endif
-            </div>
-            @elseif($canAdvance && $nextStage)
-            <button class="pjob-btn pjob-btn-adv" onclick="openAdvanceModal()">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-                @if(!empty($isProductionManager))
-                Move to {{ $stages[$nextStage] }}
-                @else
-                Request Move to {{ $stages[$nextStage] }}
-                @endif
-            </button>
-            @endif
-            {{-- Task start / end (for assigned team member) --}}
             @if($canDoTask && $job->current_stage !== 'completed')
-                @if($currentStageRecord && ! $currentStageRecord->task_started_at)
-                <button class="pjob-btn task-btn task-btn-start" id="btnStartTask" onclick="startTask()">
-                    ▶ Start Task
-                </button>
-                @elseif($currentStageRecord && $currentStageRecord->task_started_at && ! $currentStageRecord->task_ended_at)
-                <button class="pjob-btn task-btn task-btn-end" id="btnEndTask" onclick="endTask()">
-                    ⏹ End Task
-                </button>
-                @elseif($currentStageRecord && $currentStageRecord->task_ended_at)
-                <span class="pjob-btn" style="background:rgba(255,255,255,.15);color:#86efac;">✔ Task Completed</span>
-                @endif
+                @include('production.partials._job_buttons', [
+                    'work' => $job->status === 'hold' ? 'hold' : ($currentStageRecord ? $currentStageRecord->workStatus() : 'new'),
+                    'record' => $currentStageRecord,
+                    'request' => $pendingApproval,
+                ])
+            @endif
+            @if($job->current_stage === 'completed' && $job->status !== 'cancelled' && $isMonitor && ! $job->isConverted())
+            <button type="button" class="pj-btn" onclick="Prod.reopen({{ $job->id }})">Open again (complaint)</button>
             @endif
             @if($isAdmin)
             <a href="{{ route('production.edit', $job) }}" class="pjob-btn pjob-btn-edit">
@@ -339,7 +312,7 @@ body.theme-admin-pro #advanceModal .adv-field select {
                     @if($job->due_date)
                     <div class="pjob-info-row">
                         <span class="pjob-info-label">Due Date</span>
-                        <span class="pjob-info-val {{ $job->due_date->isPast() && $job->current_stage !== 'completed' ? 'tw-text-red-500 tw-font-bold' : '' }}">{{ $job->due_date->format('d M Y') }}</span>
+                        <span class="pjob-info-val {{ $job->isOverdue() ? 'tw-text-red-500 tw-font-bold' : '' }}">{{ $job->due_date->format('d M Y') }}</span>
                     </div>
                     @endif
                     <div class="pjob-info-row">
@@ -355,6 +328,71 @@ body.theme-admin-pro #advanceModal .adv-field select {
                         <span class="pjob-info-label">Description</span>
                         <span class="pjob-info-val" style="white-space:pre-wrap;">{{ $job->description }}</span>
                     </div>
+                    @endif
+                </div>
+            </div>
+
+            {{-- Invoice and delivery --}}
+            @if($canSeeInvoice)
+            <div class="pjob-card">
+                <div class="pjob-card-head"><h3>Invoice &amp; Delivery</h3></div>
+                <div class="pjob-card-body">
+                    @if($due)
+                    <div class="pjob-info-row"><span class="pjob-info-label">Invoice</span><span class="pjob-info-val"><a href="{{ action([\App\Http\Controllers\SellController::class, 'show'], [$due['sale_id']]) }}">{{ $due['invoice_no'] }}</a></span></div>
+                    <div class="pjob-info-row"><span class="pjob-info-label">Total</span><span class="pjob-info-val">Rs. {{ number_format($due['total'], 2) }}</span></div>
+                    <div class="pjob-info-row"><span class="pjob-info-label">Still to pay</span><span class="pjob-info-val" style="font-weight:700;color:{{ $due['due'] > 0 ? '#b91c1c' : '#15803d' }};">{{ $due['due'] > 0 ? 'Rs. '.number_format($due['due'], 2) : 'Paid' }}</span></div>
+                    @else
+                    <p class="pjob-plain">No invoice linked to this job.</p>
+                    @endif
+                    @if($parcel)
+                    <div class="pjob-info-row"><span class="pjob-info-label">Fardar waybill</span><span class="pjob-info-val"><a href="{{ route('delivery.show', $parcel->id) }}">{{ $parcel->waybill_no }}</a> ({{ $parcel->current_status }})</span></div>
+                    @endif
+                    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;">
+                        @if(! $parcel && $job->status !== 'cancelled' && in_array($job->current_stage, ['dispatch', 'completed'], true))
+                        <a href="{{ route('delivery.create', ['job_id' => $job->id]) }}" class="pj-btn main">Send by Fardar</a>
+                        @endif
+                        @if($isAdmin && $job->sale_id)
+                        <button type="button" class="pj-btn" onclick="if(confirm('Remove the invoice link?'))Prod.send('{{ $job->id }}/invoice',{},'DELETE')">Remove invoice link</button>
+                        @endif
+                    </div>
+                    @if($isAdmin && ! $job->sale_id && ! $job->parent_job_id)
+                    <label for="invSearch" style="font-size:13px;margin-top:12px;">Link an invoice</label>
+                    <input type="text" id="invSearch" class="form-control" placeholder="Invoice no., customer or phone" autocomplete="off">
+                    <div id="invResults"></div>
+                    @endif
+                </div>
+            </div>
+            @endif
+
+            {{-- Items and parts --}}
+            <div class="pjob-card">
+                <div class="pjob-card-head"><h3>Items in this job</h3></div>
+                <div class="pjob-card-body">
+                    @php $itemsOpen = $canDoTask && $job->current_stage !== 'completed' && $job->status !== 'cancelled'; @endphp
+                    @forelse($job->items as $item)
+                    <div class="pjob-line">
+                        <span>{{ $item->name }}</span><b>× {{ (float) $item->quantity }}</b>
+                        @if($itemsOpen)
+                        <button type="button" class="pj-btn quiet" onclick="if(confirm('Remove this item?'))Prod.send('{{ $job->id }}/items/{{ $item->id }}',{},'DELETE')">Remove</button>
+                        @endif
+                    </div>
+                    @empty
+                    <p class="pjob-plain">No items listed. Add them to send finished items ahead of the rest.</p>
+                    @endforelse
+                    @if($itemsOpen)
+                    <form id="itemForm" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;">
+                        <input type="text" name="name" class="form-control" style="flex:1 1 180px;width:auto;" maxlength="200" placeholder="Item, such as Banner 6x4" aria-label="Item name" list="itemNames" autocomplete="off" required>
+                        <input type="number" name="quantity" class="form-control" style="width:90px;" min="0.001" step="any" value="1" aria-label="Quantity" required>
+                        <button type="submit" class="pj-btn">Add</button>
+                    </form>
+                    @include('production.partials._item_names')
+                    @endif
+                    @php $family = $job->parent ? $job->parent->parts->where('id', '!=', $job->id)->prepend($job->parent) : $job->parts; @endphp
+                    @if($family->isNotEmpty())
+                    <h4 style="font-size:13px;font-weight:800;margin:18px 0 6px;">Other parts of this order</h4>
+                    @foreach($family as $part)
+                    <div class="pjob-line"><a href="{{ route('production.show', $part) }}">{{ $part->job_number }}</a><span>{{ $part->status === 'cancelled' ? 'Cancelled' : $stages[$part->current_stage] }}</span></div>
+                    @endforeach
                     @endif
                 </div>
             </div>
@@ -376,7 +414,7 @@ body.theme-admin-pro #advanceModal .adv-field select {
                         </div>
                         <div class="pjob-drive-row">
                             <input type="url" class="pjob-drive-input" id="driveUrl" value="{{ $job->google_drive_url }}" placeholder="Paste Google Drive link…">
-                            <button class="pjob-drive-btn" onclick="saveDriveUrl()">Save</button>
+                            @if($canDoTask)<button class="pjob-drive-btn" onclick="saveDriveUrl()">Save</button>@endif
                             @if($job->google_drive_url)
                             <a href="{{ $job->google_drive_url }}" target="_blank" style="background:#e0f2fe;color:#0284c7;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:700;text-decoration:none;">Open ↗</a>
                             @endif
@@ -384,9 +422,9 @@ body.theme-admin-pro #advanceModal .adv-field select {
                     </div>
 
                     <div style="border-top:1px dashed #e5e7eb;padding-top:14px;">
-                        <div style="font-size:12px;font-weight:700;color:#374151;margin-bottom:10px;">Uploaded Files ({{ $job->files->count() }})</div>
+                        <div style="font-size:12px;font-weight:700;color:#374151;margin-bottom:10px;">Uploaded Files ({{ $job->files->count() + ($job->parent ? $job->parent->files->count() : 0) }})</div>
 
-                        @forelse($job->files as $file)
+                        @forelse($job->parent ? $job->files->concat($job->parent->files) : $job->files as $file)
                         <div class="pjob-file-item" data-file="{{ $file->id }}">
                             <div class="pjob-file-icon">{{ $file->icon }}</div>
                             <div style="flex:1;min-width:0;">
@@ -398,7 +436,9 @@ body.theme-admin-pro #advanceModal .adv-field select {
                             </div>
                             <div class="pjob-file-actions">
                                 <a href="{{ route('production.file.download', $file) }}" class="pjob-file-btn pjob-file-dl">Download</a>
-                                <button class="pjob-file-btn pjob-file-del" onclick="deleteFile({{ $file->id }}, this)">✕</button>
+                                @if($canDoTask && (int) $file->job_id === (int) $job->id)
+                                <button class="pjob-file-btn pjob-file-del" onclick="deleteFile({{ $file->id }}, this)" aria-label="Delete file">✕</button>
+                                @endif
                             </div>
                         </div>
                         @empty
@@ -406,7 +446,7 @@ body.theme-admin-pro #advanceModal .adv-field select {
                         @endforelse
 
                         {{-- Upload form --}}
-                        <div style="margin-top:12px;">
+                        <div style="margin-top:12px;{{ $canDoTask ? '' : 'display:none;' }}">
                             <form id="uploadForm" enctype="multipart/form-data">
                                 @csrf
                                 <div class="pjob-upload-area" id="dropZone" onclick="document.getElementById('fileInput').click()">
@@ -460,16 +500,15 @@ body.theme-admin-pro #advanceModal .adv-field select {
                     </div>
                     @endif
                     @if($myTasks->count())
-                    <ul style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;">
+                    <div style="display:flex;flex-direction:column;gap:6px;">
                         @foreach($myTasks as $t)
-                        <li style="display:flex;justify-content:space-between;gap:10px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px 10px;font-size:12px;">
-                            <span style="font-weight:600;color:#111827;">{{ $t->title }}</span>
-                            @if($t->formattedEstimate())
-                            <span style="font-size:11px;font-weight:800;color:{{ \App\ProductionJob::stageColor($cs) }};">{{ $t->formattedEstimate() }}</span>
-                            @endif
-                        </li>
+                        <label class="pjob-task {{ $t->is_completed ? 'done' : '' }}">
+                            <input type="checkbox" @checked($t->is_completed) @disabled(! $job->isOpen()) onchange="this.disabled=true;Prod.task({{ $job->id }}, {{ $t->id }})">
+                            <span>{{ $t->title }}</span>
+                            <small>{{ $t->is_completed && $t->completedBy ? \App\ProductionJobAssignment::userDisplayName($t->completedBy) : $t->formattedEstimate() }}</small>
+                        </label>
                         @endforeach
-                    </ul>
+                    </div>
                     @endif
                 </div>
             </div>
@@ -509,7 +548,7 @@ body.theme-admin-pro #advanceModal .adv-field select {
                         <ul style="margin:0;padding-left:18px;font-size:12px;color:#374151;">
                             @foreach($stageTasks as $t)
                             <li style="margin-bottom:4px;">
-                                {{ $t->title }}
+                                {{ $t->is_completed ? '✓ ' : '' }}{{ $t->title }}
                                 @if($t->estimated_minutes)<span style="color:#9ca3af;"> ({{ $t->formattedEstimate() }})</span>@endif
                             </li>
                             @endforeach
@@ -521,8 +560,8 @@ body.theme-admin-pro #advanceModal .adv-field select {
                 </div>
             </div>
             @endif
-            {{-- Materials card (production stage) --}}
-            @if(in_array($job->current_stage, ['production']) || $job->materials->count() > 0)
+            {{-- Materials --}}
+            @if(!empty($canRequestMaterials) || $job->materials->count() > 0)
             <div class="pjob-card" id="materialsCard">
                 <div class="pjob-card-head">
                     <div class="pjob-card-icon" style="background:#fef3c7;">
@@ -540,11 +579,11 @@ body.theme-admin-pro #advanceModal .adv-field select {
                         @forelse($job->materials as $mat)
                         <div class="pjob-mat-row" data-usage="{{ $mat->id }}" data-sub="{{ $mat->subtotal }}">
                             <div style="flex:1;min-width:0;">
-                                <div class="pjob-mat-name">{{ $mat->material->name ?? '—' }}</div>
+                                <div class="pjob-mat-name">{{ $mat->material->name ?? '—' }} <small style="font-weight:400;color:#4b5563;">{{ $stages[$mat->stage] ?? '' }}</small></div>
                                 <div class="pjob-mat-qty">{{ $mat->quantity }} {{ $mat->material->unit?->abbreviation }} × Rs {{ number_format($mat->unit_price, 2) }}</div>
                             </div>
                             <span class="pjob-mat-sub">Rs {{ number_format($mat->subtotal, 2) }}</span>
-                            @if($canIssueMaterials)
+                            @if($isProductionManager && $job->current_stage !== 'completed')
                             <button class="pjob-mat-del" onclick="removeMaterial({{ $mat->id }}, this)">✕</button>
                             @endif
                         </div>
@@ -569,7 +608,7 @@ body.theme-admin-pro #advanceModal .adv-field select {
                     </div>
                     @endif
 
-                    {{-- Workshop: request materials / Manager: issue directly --}}
+                    {{-- Sections request materials, the manager issues them --}}
                     @if(!empty($canRequestMaterials))
                     <div style="margin-top:12px;border-top:1px dashed #e5e7eb;padding-top:12px;">
                         <div style="font-size:11px;font-weight:700;color:#374151;margin-bottom:4px;text-transform:uppercase;letter-spacing:.05em;">
@@ -659,28 +698,64 @@ body.theme-admin-pro #advanceModal .adv-field select {
                 </div>
                 <div class="pjob-card-body">
                     <div class="pjob-task-card {{ $currentStageRecord->task_ended_at ? 'pjob-task-done' : ($currentStageRecord->task_started_at ? 'pjob-task-active' : 'pjob-task-idle') }}" id="taskCard">
-                        <div class="pjob-task-label">
-                            @if($currentStageRecord->task_ended_at) ✅ Task Completed
-                            @elseif($currentStageRecord->task_started_at) 🟡 In Progress
-                            @else ⏳ Not Started
-                            @endif
-                        </div>
-                        @if($currentStageRecord->task_started_at)
-                        <div class="pjob-task-row">
-                            <div class="pjob-task-time">
-                                <div>Started: <strong>{{ $currentStageRecord->task_started_at->format('d M Y, h:i A') }}</strong></div>
-                                @if($currentStageRecord->task_ended_at)
-                                <div>Ended: <strong>{{ $currentStageRecord->task_ended_at->format('d M Y, h:i A') }}</strong></div>
-                                @php
-                                    $durMin = $currentStageRecord->task_started_at->diffInMinutes($currentStageRecord->task_ended_at);
-                                    $durStr = $durMin >= 60 ? floor($durMin/60).'h '.($durMin%60).'m' : $durMin.'m';
-                                @endphp
-                                <div style="margin-top:4px;font-weight:700;color:#10b981;">Duration: {{ $durStr }}</div>
-                                @endif
-                            </div>
-                        </div>
+                        @php $workNow = $job->status === 'hold' ? 'hold' : $currentStageRecord->workStatus(); @endphp
+                        <div class="pjob-task-label">{{ ['new' => 'Not started', 'progress' => 'In progress', 'paused' => 'Paused', 'ready' => 'Work done', 'hold' => 'On hold'][$workNow] }}</div>
+                        @if($currentStageRecord->task_duration !== null)
+                        <div style="font-size:13px;margin-top:4px;">Working time: <b>{{ \App\ProductionJobStage::duration($currentStageRecord->task_duration) }}</b></div>
                         @endif
                     </div>
+                    @foreach($currentStageRecord->sessions as $ws)
+                    <div class="pjob-line">
+                        <span>{{ \App\ProductionJobAssignment::userDisplayName($ws->user) }}<small>{{ $ws->started_at->format('d M, h:i A') }} – {{ $ws->ended_at ? $ws->ended_at->format('h:i A') : 'now' }}{{ $ws->auto_ended ? ' (stopped by the system)' : '' }}</small></span>
+                        <b>{{ \App\ProductionJobStage::duration($ws->minutes()) }}</b>
+                    </div>
+                    @endforeach
+                </div>
+            </div>
+            @endif
+
+            @if($job->reworks->isNotEmpty())
+            <div class="pjob-card">
+                <div class="pjob-card-head"><h3>Sent back and complaints</h3></div>
+                <div class="pjob-card-body">
+                    @foreach($job->reworks as $rework)
+                    <div class="pjob-line"><span>{{ $rework->is_complaint ? 'Complaint after' : 'Returned from' }} {{ $stages[$rework->from_stage] ?? $rework->from_stage }}: {{ $rework->reason }}
+                        <small>Mistake: {{ $rework->fault_stage ? ($stages[$rework->fault_stage] ?? ucfirst($rework->fault_stage)) : 'not known' }}{{ $rework->faultUser ? ', '.\App\ProductionJobAssignment::userDisplayName($rework->faultUser) : '' }}</small></span>
+                        @if($rework->loss_amount > 0)<b>Rs. {{ number_format($rework->loss_amount, 2) }}</b>@endif</div>
+                    @endforeach
+                </div>
+            </div>
+            @endif
+
+            <div class="pjob-card">
+                <div class="pjob-card-head"><h3>Full history</h3></div>
+                <div class="pjob-card-body" style="max-height:460px;overflow-y:auto;">
+                    @foreach($history as $line)
+                    <div class="pjob-line"><span>{{ $line['text'] }}<small>{{ \Carbon\Carbon::parse($line['at'])->format('d M Y, h:i A') }}{{ $line['who'] ? ', '.$line['who'] : '' }}</small></span></div>
+                    @endforeach
+                </div>
+            </div>
+
+            @if($finalToRate || $finalRatings->isNotEmpty())
+            <div class="pjob-card">
+                <div class="pjob-card-head">
+                    <h3>Final rating</h3>
+                    @if($finalToRate)
+                    <button type="button" class="pj-btn {{ $finalRatings->isEmpty() ? 'main' : '' }}" style="margin-left:auto;" onclick="Prod.rateAll({{ json_encode($finalToRate, JSON_UNESCAPED_UNICODE) }})">{{ $finalRatings->isEmpty() ? 'Rate the people' : 'Change' }}</button>
+                    @endif
+                </div>
+                <div class="pjob-card-body">
+                    @forelse($finalRatings as $r)
+                    <div style="margin-bottom:8px;font-size:13px;">
+                        <b>{{ \App\ProductionJobAssignment::userDisplayName($r->ratedUser) }}</b> <span style="color:#4b5563;">{{ $stages[$r->rated_stage] ?? '' }}</span>
+                        <span style="color:#b45309;">{{ str_repeat('★', $r->rating) }}</span> {{ $r->rating }}/5
+                        @if($r->comment)
+                        <div>{{ $r->comment }}</div>
+                        @endif
+                    </div>
+                    @empty
+                    <div style="font-size:13px;color:#374151;">The job is finished. Rate everybody who worked on it.</div>
+                    @endforelse
                 </div>
             </div>
             @endif
@@ -732,6 +807,9 @@ body.theme-admin-pro #advanceModal .adv-field select {
                                     </div>
                                     @endforeach
                                 </div>
+                                @endif
+                                @if($stage->task_duration)
+                                <div style="font-size:12px;color:#4b5563;margin-top:3px;">Working time {{ \App\ProductionJobStage::duration($stage->task_duration) }}{{ $stage->sessions->isNotEmpty() ? ': '.$stage->sessions->map(fn ($w) => \App\ProductionJobAssignment::userDisplayName($w->user))->unique()->implode(', ') : '' }}</div>
                                 @endif
                                 @if($stage->completed_at)
                                 <div style="font-size:10px;color:#9ca3af;margin-top:3px;">Completed: {{ $stage->completed_at->format('d M Y, h:i A') }}</div>
@@ -809,69 +887,8 @@ body.theme-admin-pro #advanceModal .adv-field select {
 
 </div>
 
-{{-- Advance stage modal --}}
-<div id="advanceModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;align-items:center;justify-content:center;">
-    <div style="background:#fff;border-radius:18px;padding:28px;width:480px;max-width:95vw;box-shadow:0 20px 60px rgba(0,0,0,.2);max-height:90vh;overflow-y:auto;">
-        <h3 style="font-size:17px;font-weight:800;color:#111827;margin:0 0 4px;">
-            @if(!empty($isProductionManager))
-            Move to {{ $nextStage ? $stages[$nextStage] : '' }}
-            @else
-            Request Move to {{ $nextStage ? $stages[$nextStage] : '' }}
-            @endif
-        </h3>
-        <p style="font-size:13px;color:#6b7280;margin:0 0 18px;">
-            @if(!empty($isProductionManager))
-            Add handover details before advancing to the next stage.
-            @else
-            Send a move request. Production Manager must approve before the job leaves this section.
-            @endif
-        </p>
-
-        <div class="adv-field">
-            <label>Handover Notes</label>
-            <textarea id="advNotes" rows="3" placeholder="Notes for the next team (optional)…"></textarea>
-        </div>
-
-        <div class="adv-field">
-            <label>{{ $stages[$job->current_stage] }} Stage Rate (Rs)</label>
-            <input type="number" id="advRate" step="0.01" min="0" placeholder="0.00">
-            <div style="font-size:11px;color:#9ca3af;margin-top:3px;">Amount charged for work done in {{ $stages[$job->current_stage] }} stage</div>
-        </div>
-        <div class="adv-field">
-            <label>Rate Notes</label>
-            <input type="text" id="advRateNotes" placeholder="e.g. 3 hours @ Rs 2000/hr (optional)">
-        </div>
-
-        {{-- QC stage: also rate the production work --}}
-        @if($job->current_stage === 'quality')
-        <div style="background:#fef9c3;border:1px solid #fde68a;border-radius:10px;padding:14px;margin-bottom:14px;">
-            <div style="font-size:13px;font-weight:800;color:#92400e;margin-bottom:10px;">⭐ Rate Workshop Team's Work</div>
-            <div class="adv-field" style="margin-bottom:10px;">
-                <label>Quality Rating (1–5 stars)</label>
-                <div class="qc-stars" id="advStars">
-                    <span class="qc-star" data-val="1" onclick="setRating(1)">★</span>
-                    <span class="qc-star" data-val="2" onclick="setRating(2)">★</span>
-                    <span class="qc-star" data-val="3" onclick="setRating(3)">★</span>
-                    <span class="qc-star" data-val="4" onclick="setRating(4)">★</span>
-                    <span class="qc-star" data-val="5" onclick="setRating(5)">★</span>
-                </div>
-                <input type="hidden" id="advRating" value="">
-            </div>
-            <div class="adv-field" style="margin-bottom:0;">
-                <label>Quality Comment</label>
-                <textarea id="advQualityComment" rows="2" placeholder="Feedback for the production team…"></textarea>
-            </div>
-        </div>
-        @endif
-
-        <div style="display:flex;gap:8px;margin-top:4px;">
-            <button onclick="doAdvance()" style="flex:1;background:#10b981;color:#fff;border:none;border-radius:10px;padding:11px;font-size:14px;font-weight:700;cursor:pointer;">
-                {{ !empty($isProductionManager) ? 'Confirm Move' : 'Send Approval Request' }}
-            </button>
-            <button onclick="document.getElementById('advanceModal').style.display='none'" style="background:#f3f4f6;color:#374151;border:none;border-radius:10px;padding:11px 18px;font-size:13px;font-weight:600;cursor:pointer;">Cancel</button>
-        </div>
-    </div>
-</div>
+@include('production.partials._actions', ['actionJobs' => [$job->id => $actionJob]])
+@include('partials.handover')
 
 <div id="prodToast" class="prod-toast"></div>
 
@@ -886,11 +903,8 @@ body.theme-admin-pro #advanceModal .adv-field select {
 @include('production.partials.convert-product-script')
 @endif
 <script>
-const ADVANCE_URL   = '{{ route('production.advance', $job) }}';
 const UPLOAD_URL    = '{{ route('production.files.upload', $job) }}';
 const DRIVE_URL     = '{{ route('production.drive.update', $job) }}';
-const TASK_START_URL= '{{ route('production.task.start', $job) }}';
-const TASK_END_URL  = '{{ route('production.task.end', $job) }}';
 const MAT_SEARCH_URL= '{{ route('production.materials.search', $job) }}';
 const MAT_ADD_URL   = '{{ route('production.materials.add', $job) }}';
 const MAT_REMOVE_BASE = '{{ url('production/' . $job->id . '/materials') }}';
@@ -904,66 +918,37 @@ function showToast(msg, isError = false) {
     setTimeout(() => t.classList.remove('show'), 3000);
 }
 
-// ── Task start / end ────────────────────────────────────────
-function startTask() {
-    fetch(TASK_START_URL, { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } })
-    .then(r => r.json())
-    .then(d => {
-        if (d.success) { showToast('Task started!'); setTimeout(() => location.reload(), 700); }
-        else showToast(d.message || 'Error', true);
-    });
-}
-function endTask() {
-    if (!confirm('Mark task as ended?')) return;
-    fetch(TASK_END_URL, { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } })
-    .then(r => r.json())
-    .then(d => {
-        if (d.success) { showToast('Task ended! Duration: ' + d.duration); setTimeout(() => location.reload(), 900); }
-        else showToast(d.message || 'Error', true);
-    });
-}
+Prod.live('job={{ $job->id }}');
 
-// ── Advance modal ────────────────────────────────────────────
-let advRatingVal = 0;
-function openAdvanceModal() {
-    document.getElementById('advanceModal').style.display = 'flex';
-}
-function setRating(val) {
-    advRatingVal = val;
-    document.getElementById('advRating').value = val;
-    document.querySelectorAll('#advStars .qc-star').forEach((s, i) => {
-        s.classList.toggle('filled', i < val);
-    });
-}
-function doAdvance() {
-    const body = {
-        notes:            document.getElementById('advNotes')?.value ?? '',
-        stage_rate:       document.getElementById('advRate')?.value || null,
-        stage_rate_notes: document.getElementById('advRateNotes')?.value || null,
-    };
-    const qualEl  = document.getElementById('advRating');
-    const commEl  = document.getElementById('advQualityComment');
-    if (qualEl && qualEl.value) {
-        body.quality_rating  = parseInt(qualEl.value);
-        body.quality_comment = commEl?.value || null;
+document.getElementById('itemForm')?.addEventListener('submit', function (e) {
+    e.preventDefault();
+    Prod.send('{{ $job->id }}/items', { name: this.elements.name.value, quantity: this.elements.quantity.value });
+});
+
+// ── Invoice link ─────────────────────────────────────────────
+(function () {
+    const box = document.getElementById('invSearch');
+    if (!box) return;
+    const list = document.getElementById('invResults');
+    let timer;
+    function load() {
+        const query = new URLSearchParams({ q: box.value.trim(), phone: {!! json_encode((string) $job->customer_phone, JSON_HEX_TAG | JSON_HEX_AMP) !!} });
+        fetch('{{ route('production.invoices.search') }}?' + query, { headers: { 'Accept': 'application/json' } }).then(r => r.json()).then(rows => {
+            list.textContent = '';
+            rows.forEach(row => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'pjob-pick';
+                b.textContent = row.invoice_no + ' · ' + row.customer + ' · ' + row.date + ' · Rs. ' + row.total;
+                b.onclick = () => Prod.send('{{ $job->id }}/invoice', { sale_id: row.id });
+                list.appendChild(b);
+            });
+            if (!rows.length && box.value.trim()) list.textContent = 'No invoice found.';
+        });
     }
-    fetch(ADVANCE_URL, {
-        method: 'POST',
-        headers: { 'X-CSRF-TOKEN': CSRF, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(body)
-    })
-    .then(r => r.json())
-    .then(d => {
-        if (d.success) {
-            showToast(d.pending
-                ? (d.message || 'Request sent to Production Manager')
-                : ('Moved to ' + d.stage_label + '!'));
-            setTimeout(() => location.reload(), 900);
-        } else showToast(d.message || 'Error', true);
-    })
-    .catch(() => showToast('Request failed.', true));
-    document.getElementById('advanceModal').style.display = 'none';
-}
+    box.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 300); });
+    load(); // invoices with the same phone number
+})();
 
 // ── Google Drive ─────────────────────────────────────────────
 function saveDriveUrl() {

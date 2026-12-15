@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\EmployeeWeeklyPlan;
 use App\EmployeeWeeklyPlanItem;
+use App\ProductionStageEmployee;
 use App\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -83,9 +84,47 @@ class EmployeeTodoNotifier
         return $this->send($phone, implode("\n", $lines), $employee->id);
     }
 
+    public static function name(?int $userId): string
+    {
+        return $userId ? EmployeeWeeklyPlan::userDisplayName(User::find($userId)) : 'Unknown';
+    }
+
+    /** Tells the person who gave the to-do that it is finished. */
+    public function notifyDone(EmployeeWeeklyPlanItem $item): void
+    {
+        $employee = (int) $item->plan->employee_id;
+        if (! $item->assigned_by || (int) $item->assigned_by === $employee) {
+            return;
+        }
+        $lines = [
+            $item->check_status === 'waiting' ? '🔔 *To-do finished: please check it*' : '✅ *To-do finished*', '',
+            '*By:* '.self::name($employee), '*To-do:* '.$item->title,
+            '*Time taken:* '.\App\ProductionJobStage::duration(intdiv(EmployeeTodoPerformance::workedSeconds($item), 60)).' of '.$item->allocatedLabel(),
+        ];
+        if ($item->finish_note) {
+            $lines[] = '*Note:* '.$item->finish_note;
+        }
+        if ($item->check_status === 'waiting') {
+            $lines[] = '';
+            $lines[] = route('production.performance');
+        }
+        $this->tell((int) $item->assigned_by, implode("\n", $lines));
+    }
+
+    public function tell(int $userId, string $text): void
+    {
+        $user = User::find($userId);
+        $phone = $user && $user->status === 'active' ? $this->resolvePhone($user) : null;
+        if ($phone) {
+            $this->send($phone, $text, $userId);
+        }
+    }
+
+    /** The number in Team & Sections first, then the profile. */
     public function resolvePhone(User $user): ?string
     {
-        $raw = trim((string) ($user->whatsapp_number ?: $user->contact_number ?: ''));
+        $team = ProductionStageEmployee::where('user_id', $user->id)->whereNotNull('whatsapp_number')->where('whatsapp_number', '!=', '')->value('whatsapp_number');
+        $raw = trim((string) ($team ?: $user->whatsapp_number ?: $user->contact_number ?: ''));
         if ($raw === '') {
             return null;
         }

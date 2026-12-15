@@ -72,6 +72,17 @@ class EssentialsServiceProvider extends ServiceProvider
                 $view->with(compact('ip_address', 'is_location_required', 'office_fence_required'));
             });
 
+        // Going home stops the production timers the person forgot to pause.
+        EssentialsAttendance::saved(function ($row) {
+            if (! empty($row->clock_out_time) && ($row->wasRecentlyCreated || $row->wasChanged('clock_out_time'))) {
+                try {
+                    \App\Services\ProductionFlow::clockedOut((int) $row->user_id, $row->clock_in_time, $row->clock_out_time);
+                } catch (\Throwable $e) {
+                    \Log::warning('Production timers not stopped: '.$e->getMessage());
+                }
+            }
+        });
+
         $this->registerScheduleCommands();
     
     }

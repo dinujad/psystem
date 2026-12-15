@@ -20,6 +20,10 @@ class EventServiceProvider extends ServiceProvider
             \App\Listeners\AddAccountTransaction::class,
         ],
 
+        \App\Events\SellCreatedOrModified::class => [
+            \App\Listeners\LinkSaleToProductionJob::class,
+        ],
+
         \App\Events\TransactionPaymentUpdated::class => [
             \App\Listeners\UpdateAccountTransaction::class,
         ],

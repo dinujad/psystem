@@ -131,7 +131,7 @@ class CashbookController extends Controller
             'locations' => $book === 'petty' ? BusinessLocation::forDropdown($businessId) : [],
             'staff' => $book === 'advances' ? User::forDropdown($businessId, false) : [],
             'staffBalances' => $book === 'advances' ? $cashBook->staffBalances() : [],
-            'openJobs' => $book === 'advances' ? ProductionJob::whereNull('sale_id')->orderByDesc('id')->limit(300)
+            'openJobs' => $book === 'advances' ? ProductionJob::whereNull('sale_id')->whereNull('parent_job_id')->notCancelled()->orderByDesc('id')->limit(300)
                 ->get(['id', 'job_number', 'title', 'customer_name', 'customer_phone']) : [],
         ]);
     }
@@ -316,6 +316,7 @@ class CashbookController extends Controller
         $job = ProductionJob::findOrFail($id);
         abort_unless(Transaction::where('business_id', $this->businessId())->where('id', $job->sale_id)->exists(), 404);
         $job->sale_id = null;
+        $job->no_auto_link = true;
         $job->save();
 
         return back()->with('status', ['success' => 1, 'msg' => $job->job_number.' is no longer linked to an invoice.']);
@@ -330,8 +331,12 @@ class CashbookController extends Controller
         }
         $costs = app(ProductionCostService::class);
         $result = [];
-        foreach (ProductionJob::with(['materials', 'stageHistory'])->whereIn('sale_id', $saleIds)->get() as $job) {
-            $result[$job->sale_id][] = (object) [
+        $jobs = ProductionJob::with(['materials', 'stageHistory', 'parent'])->notCancelled()
+            ->where(function ($q) use ($saleIds) {
+                $q->whereIn('sale_id', $saleIds)->orWhereHas('parent', fn ($main) => $main->whereIn('sale_id', $saleIds));
+            })->get();
+        foreach ($jobs as $job) {
+            $result[$job->sale_id ?: $job->parent->sale_id][] = (object) [
                 'id' => $job->id,
                 'number' => $job->job_number,
                 'stage' => ProductionJob::allStages()[$job->current_stage] ?? $job->current_stage,

@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Contact;
 use App\DeliveryParcel;
 use App\Events\SellCreatedOrModified;
+use App\ProductionJob;
+use App\ProductionStageEmployee;
 use App\Services\DeliverySettings;
 use App\Services\DeliveryTrackingNotifier;
 use App\Services\FardarDeliveryService;
@@ -30,6 +32,7 @@ class DeliveryController extends Controller
             || auth()->user()->can('access_own_shipping')
             || auth()->user()->can('sell.view')
             || auth()->user()->can('send_notifications')
+            || ProductionStageEmployee::where('stage', 'dispatch')->where('user_id', auth()->id())->exists()
         ) {
             return;
         }
@@ -112,6 +115,13 @@ class DeliveryController extends Controller
             $transactionId = $retry->transaction_id;
         }
 
+        // Opened from a production job: its invoice, or its customer when it has none.
+        $jobId = $retry ? $retry->production_job_id : $request->get('job_id');
+        $job = $jobId ? ProductionJob::with(['sale', 'parent.sale', 'items'])->findOrFail($jobId) : null;
+        if ($job && ! $retry && ($sale = $job->invoice())) {
+            $transactionId = $sale->id;
+        }
+
         if ($transactionId) {
             $transaction = $this->findSale($businessId, $transactionId);
             $contact = $transaction->contact;
@@ -128,6 +138,14 @@ class DeliveryController extends Controller
             if (! empty($transaction->delivered_to)) {
                 $form['recipient_name'] = $transaction->delivered_to;
             }
+        }
+
+        if ($job) {
+            $form['parcel_description'] = mb_substr($job->title.' ('.$job->job_number.')'
+                .($job->items->isNotEmpty() ? ': '.$job->items->map(fn ($item) => $item->label())->implode(', ') : ''), 0, 1000);
+            $form['recipient_name'] = $form['recipient_name'] ?: $job->customer_name;
+            $form['recipient_contact_1'] = $form['recipient_contact_1'] ?: $job->customer_phone;
+            $form['order_id'] = $form['order_id'] ?: preg_replace('/\D+/', '', $job->job_number);
         }
 
         if ($retry) {
@@ -163,6 +181,7 @@ class DeliveryController extends Controller
             'form' => $form,
             'settings' => $settings,
             'transaction' => $transaction,
+            'job' => $job,
             'balanceDue' => $transaction ? $this->balanceDue($transaction) : 0,
             'invoiceDelivery' => $transaction ? (float) $transaction->shipping_charges : 0,
             'retry' => $retry,
@@ -197,6 +216,7 @@ class DeliveryController extends Controller
             'waybill_mode' => 'required|in:new,existing',
             'waybill_id' => 'nullable|required_if:waybill_mode,existing|string|max:50',
             'transaction_id' => 'nullable|integer',
+            'production_job_id' => 'nullable|integer|exists:production_jobs,id',
             'retry_id' => 'nullable|integer',
             'order_id' => 'nullable|string|max:100',
             'brand' => ['required', Rule::in(array_keys(DeliverySettings::BRANDS))],
@@ -268,6 +288,7 @@ class DeliveryController extends Controller
             : new DeliveryParcel(['business_id' => $businessId, 'created_by' => auth()->id()]);
         $parcel->fill([
             'transaction_id' => optional($transaction)->id,
+            'production_job_id' => $data['production_job_id'] ?? null,
             'order_id' => $orderId !== '' ? $orderId : null,
             'waybill_no' => $data['waybill_mode'] === 'existing' ? $data['waybill_id'] : null,
             'waybill_mode' => $data['waybill_mode'],
@@ -580,7 +601,7 @@ class DeliveryController extends Controller
     {
         $this->checkAccess();
 
-        $parcel = DeliveryParcel::with(['transaction.contact', 'creator'])
+        $parcel = DeliveryParcel::with(['transaction.contact', 'creator', 'productionJob'])
             ->where('business_id', session('user.business_id'))
             ->findOrFail($id);
 

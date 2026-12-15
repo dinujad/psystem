@@ -145,6 +145,7 @@
                     </svg>
                 </button>
 
+                @include('layouts.partials.break_button')
                 @if (in_array('pos_sale', $enabled_modules))
                     @can('sell.create')
                         <a href="{{ action([\App\Http\Controllers\SellPosController::class, 'create']) }}"

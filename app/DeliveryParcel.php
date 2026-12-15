@@ -76,6 +76,11 @@ class DeliveryParcel extends Model
         return $this->belongsTo(Transaction::class);
     }
 
+    public function productionJob()
+    {
+        return $this->belongsTo(ProductionJob::class, 'production_job_id');
+    }
+
     public function creator()
     {
         return $this->belongsTo(User::class, 'created_by');

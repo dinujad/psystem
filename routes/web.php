@@ -754,17 +754,57 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::delete('/files/{file}', [\App\Http\Controllers\ProductionController::class, 'deleteFile'])->name('file.delete');
         Route::get('/files/{file}/download', [\App\Http\Controllers\ProductionController::class, 'downloadFile'])->name('file.download');
         Route::delete('/{job}/materials/{usage}', [\App\Http\Controllers\ProductionController::class, 'removeMaterial'])->name('materials.remove');
+        Route::get('/pulse', [\App\Http\Controllers\ProductionWorkflowController::class, 'pulse'])->name('pulse');
+        Route::get('/invoices/search', [\App\Http\Controllers\ProductionWorkflowController::class, 'searchInvoices'])->name('invoices.search');
+        Route::prefix('performance')->name('performance')->group(function () {
+            Route::get('/', [\App\Http\Controllers\ProductionPerformanceController::class, 'index']);
+            Route::get('/live', [\App\Http\Controllers\ProductionPerformanceController::class, 'live'])->name('.live');
+            Route::post('/assign', [\App\Http\Controllers\ProductionPerformanceController::class, 'assign'])->name('.assign');
+            Route::post('/check/{item}', [\App\Http\Controllers\ProductionPerformanceController::class, 'check'])->name('.check');
+            Route::get('/mine', [\App\Http\Controllers\ProductionPerformanceController::class, 'mine'])->name('.mine');
+            Route::get('/my-tasks', [\App\Http\Controllers\ProductionPerformanceController::class, 'myTasks'])->name('.my_tasks');
+        });
         Route::get('/{job}', [\App\Http\Controllers\ProductionController::class, 'show'])->name('show');
         Route::get('/{job}/edit', [\App\Http\Controllers\ProductionController::class, 'edit'])->name('edit');
         Route::get('/{job}/detail', [\App\Http\Controllers\ProductionController::class, 'adminDetail'])->name('detail');
         Route::put('/{job}', [\App\Http\Controllers\ProductionController::class, 'update'])->name('update');
         Route::post('/{job}/advance', [\App\Http\Controllers\ProductionController::class, 'advance'])->name('advance');
+        Route::post('/settings', [\App\Http\Controllers\ProductionWorkflowController::class, 'saveSettings'])->name('settings.save');
+        Route::post('/team/{assignment}/reset-login', [\App\Http\Controllers\ProductionWorkflowController::class, 'resetLogin'])->name('team.reset_login');
+        Route::prefix('/{job}')->whereNumber('job')->name('flow.')->group(function () {
+            Route::post('/task/pause', [\App\Http\Controllers\ProductionWorkflowController::class, 'pause'])->name('pause');
+            Route::post('/send-back', [\App\Http\Controllers\ProductionWorkflowController::class, 'sendBack'])->name('send_back');
+            Route::post('/final-rating', [\App\Http\Controllers\ProductionPerformanceController::class, 'finalRating'])->name('final_rating');
+            Route::post('/hold', [\App\Http\Controllers\ProductionWorkflowController::class, 'hold'])->name('hold');
+            Route::post('/reopen', [\App\Http\Controllers\ProductionWorkflowController::class, 'reopen'])->name('reopen');
+            Route::post('/resume', [\App\Http\Controllers\ProductionWorkflowController::class, 'resume'])->name('resume');
+            Route::post('/cancel', [\App\Http\Controllers\ProductionWorkflowController::class, 'cancel'])->name('cancel');
+            Route::post('/restore', [\App\Http\Controllers\ProductionWorkflowController::class, 'restore'])->name('restore');
+            Route::post('/tasks/{task}/toggle', [\App\Http\Controllers\ProductionWorkflowController::class, 'toggleTask'])->name('task');
+            Route::post('/items', [\App\Http\Controllers\ProductionWorkflowController::class, 'addItem'])->name('items.add');
+            Route::delete('/items/{item}', [\App\Http\Controllers\ProductionWorkflowController::class, 'removeItem'])->name('items.remove');
+            Route::post('/send-items', [\App\Http\Controllers\ProductionWorkflowController::class, 'sendItems'])->name('items.send');
+            Route::post('/invoice', [\App\Http\Controllers\ProductionWorkflowController::class, 'linkInvoice'])->name('invoice.link');
+            Route::delete('/invoice', [\App\Http\Controllers\ProductionWorkflowController::class, 'unlinkInvoice'])->name('invoice.unlink');
+        });
         Route::post('/{job}/task/start', [\App\Http\Controllers\ProductionController::class, 'taskStart'])->name('task.start');
         Route::post('/{job}/task/end', [\App\Http\Controllers\ProductionController::class, 'taskEnd'])->name('task.end');
         Route::get('/{job}/materials/search', [\App\Http\Controllers\ProductionController::class, 'searchJobMaterials'])->name('materials.search');
         Route::post('/{job}/materials', [\App\Http\Controllers\ProductionController::class, 'addMaterial'])->name('materials.add');
         Route::post('/{job}/files', [\App\Http\Controllers\ProductionController::class, 'uploadFiles'])->name('files.upload');
         Route::post('/{job}/drive', [\App\Http\Controllers\ProductionController::class, 'updateDrive'])->name('drive.update');
+    });
+
+    // ── Breaks, giving work on, correcting timers ────────────────────────────
+    Route::prefix('work')->name('work.')->controller(\App\Http\Controllers\WorkController::class)->group(function () {
+        Route::post('/break/start', 'startBreak')->name('break.start');
+        Route::post('/break/end', 'endBreak')->name('break.end');
+        Route::get('/handover', 'handoverOptions')->name('handover.options');
+        Route::post('/handover', 'handover')->name('handover');
+        Route::post('/handover/{handover}/answer', 'answerHandover')->name('handover.answer');
+        Route::post('/time/{kind}/{id}', 'fixTime')->whereNumber('id')->name('time');
+        Route::get('/proof/{item}', 'proof')->name('proof');
+        Route::delete('/repeat/{repeat}', 'stopRepeat')->name('repeat.stop');
     });
 
     // ── Employee Weekly To-Do ────────────────────────────────────────────────
@@ -791,6 +831,7 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::put('/items/{item}', [\App\Http\Controllers\EmployeeTodoController::class, 'updateItem'])->name('items.update');
         Route::post('/items/{item}/toggle', [\App\Http\Controllers\EmployeeTodoController::class, 'toggleItem'])->name('items.toggle');
         Route::post('/items/{item}/start', [\App\Http\Controllers\EmployeeTodoController::class, 'startItem'])->name('items.start');
+        Route::post('/items/{item}/pause', [\App\Http\Controllers\EmployeeTodoController::class, 'pauseItem'])->name('items.pause');
         Route::post('/items/{item}/end', [\App\Http\Controllers\EmployeeTodoController::class, 'endItem'])->name('items.end');
         Route::delete('/items/{item}', [\App\Http\Controllers\EmployeeTodoController::class, 'deleteItem'])->name('items.delete');
         Route::post('/assign-template', [\App\Http\Controllers\EmployeeTodoController::class, 'assignTemplate'])->name('assign-template');

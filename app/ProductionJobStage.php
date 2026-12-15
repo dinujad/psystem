@@ -14,7 +14,7 @@ class ProductionJobStage extends Model
         'task_started_at', 'task_ended_at',
         'stage_rate', 'stage_rate_notes',
         'quality_rating', 'quality_comment',
-        'incoming_rating', 'incoming_comment', 'rated_by',
+        'incoming_rating', 'incoming_comment', 'rated_by', 'is_rework',
     ];
 
     protected $casts = [
@@ -27,10 +27,40 @@ class ProductionJobStage extends Model
 
     public function getTaskDurationAttribute(): ?int
     {
-        if ($this->task_started_at && $this->task_ended_at) {
-            return (int) $this->task_started_at->diffInMinutes($this->task_ended_at);
+        if (! $this->task_started_at) {
+            return null;
         }
-        return null;
+        if ($this->sessions->isNotEmpty()) {
+            return (int) $this->sessions->sum(fn ($s) => $s->minutes());
+        }
+
+        // Work done before pauses were recorded.
+        return $this->task_ended_at ? (int) $this->task_started_at->diffInMinutes($this->task_ended_at) : null;
+    }
+
+    public static function duration(?int $minutes): string
+    {
+        $minutes = (int) $minutes;
+
+        return $minutes >= 60 ? intdiv($minutes, 60).'h '.($minutes % 60).'m' : $minutes.'m';
+    }
+
+    public function sessions()
+    {
+        return $this->hasMany(ProductionWorkSession::class, 'stage_id')->orderBy('started_at');
+    }
+
+    /** new, progress, paused or ready */
+    public function workStatus(): string
+    {
+        if (! $this->task_started_at) {
+            return 'new';
+        }
+        if ($this->task_ended_at) {
+            return 'ready';
+        }
+
+        return $this->sessions->whereNull('ended_at')->isNotEmpty() ? 'progress' : 'paused';
     }
 
     public function job()

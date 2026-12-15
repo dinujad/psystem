@@ -65,6 +65,13 @@
         <div>
             @if($isInvoice)
                 <a href="{{ route('delivery.sale_packing_slip', [$sell->id]) }}" target="_blank" class="doc-btn">Packing slip</a>
+                @if(auth()->user()->can('send_notifications') || auth()->user()->can('production.access') || auth()->user()->can('production.manager'))
+                    @forelse($sell->productionJobs as $productionJob)
+                        <a href="{{ route('production.show', $productionJob) }}" class="doc-btn">{{ $productionJob->job_number }}</a>
+                    @empty
+                        <a href="{{ route('production.start-job', ['sale_id' => $sell->id]) }}" class="doc-btn">Start production job</a>
+                    @endforelse
+                @endif
             @endif
             @can('print_invoice')
                 <a href="{{ app(\App\Utils\TransactionUtil::class)->getInvoiceUrl($sell->id, $sell->business_id) }}" target="_blank" class="doc-btn"><i class="fa fa-print"></i> Print / PDF</a>

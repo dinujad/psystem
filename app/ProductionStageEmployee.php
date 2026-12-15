@@ -29,6 +29,14 @@ class ProductionStageEmployee extends Model
         return $this->belongsTo(User::class, 'assigned_by');
     }
 
+    /** User ids in a section, without people who left the company. */
+    public static function activeIds(string $stage): array
+    {
+        $ids = static::where('stage', $stage)->pluck('user_id')->all();
+
+        return $ids ? User::whereIn('id', $ids)->where('status', 'active')->pluck('id')->all() : [];
+    }
+
     public static function headForStage(string $stage): ?self
     {
         return static::where('stage', $stage)

@@ -312,7 +312,7 @@
                             <span style="background:{{ \App\ProductionJob::priorityColor($job->priority) }}22;color:{{ \App\ProductionJob::priorityColor($job->priority) }};padding:1px 9px;border-radius:20px;font-size:11px;font-weight:700;">{{ ucfirst($job->priority) }}</span>
                         </div>
                         @if($job->due_date)
-                        <div style="display:flex;gap:8px;"><span style="color:#9ca3af;min-width:100px;">Due Date</span><span {{ $job->due_date->isPast() ? 'style="color:#ef4444;font-weight:700;"' : '' }}>{{ $job->due_date->format('d M Y') }}</span></div>
+                        <div style="display:flex;gap:8px;"><span style="color:#9ca3af;min-width:100px;">Due Date</span><span {!! $job->isOverdue() ? 'style="color:#ef4444;font-weight:700;"' : '' !!}>{{ $job->due_date->format('d M Y') }}</span></div>
                         @endif
                         <div style="display:flex;gap:8px;"><span style="color:#9ca3af;min-width:100px;">Created By</span><span>{{ $job->creator->name ?? '—' }}</span></div>
                         <div style="display:flex;gap:8px;"><span style="color:#9ca3af;min-width:100px;">Created</span><span>{{ $job->created_at->format('d M Y') }}</span></div>

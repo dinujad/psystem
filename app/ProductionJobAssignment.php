@@ -25,6 +25,12 @@ class ProductionJobAssignment extends Model
         return $this->belongsTo(User::class, 'assigned_by');
     }
 
+    /** Only people who are still in the section and still work here. Others do not hold a job back. */
+    public function scopeOfTeam($query, string $stage)
+    {
+        return $query->where('stage', $stage)->whereIn('user_id', ProductionStageEmployee::activeIds($stage));
+    }
+
     public static function userDisplayName(?User $user): string
     {
         if (! $user) {

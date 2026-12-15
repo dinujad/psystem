@@ -213,7 +213,7 @@
                 @forelse($cards as $job)
                 @php
                     $priColor = \App\ProductionJob::priorityColor($job->priority);
-                    $isOverdue = $job->due_date && $job->due_date->isPast() && $stageKey !== 'completed';
+                    $isOverdue = $job->isOverdue();
                 @endphp
                 <div class="pw-kb-card">
                     <div class="pw-kb-card-head" style="background:{{ $color }};"></div>
@@ -226,6 +226,9 @@
                         </div>
                         <div class="pw-kb-job-meta">
                             <span class="pw-kb-tag" style="background:{{ $priColor }}22;color:{{ $priColor }};">{{ ucfirst($job->priority) }}</span>
+                            @if($job->status === 'hold')
+                            <span class="pw-kb-tag" style="background:#fef3c7;color:#78350f;" title="{{ \App\Services\ProductionFlow::HOLD_REASONS[$job->hold_reason] ?? '' }}">On hold</span>
+                            @endif
                             @if($job->google_drive_url)
                             <span class="pw-kb-tag" style="background:#0ea5e922;color:#0ea5e9;">
                                 <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:middle;margin-right:2px;"><path d="M6.28 3l5.72 9.9L3 19.5h4.28L12 11l4.72 8.5H21L12 3H6.28z"/></svg>
@@ -285,4 +288,6 @@
     </div>
 
 </div>
+@include('production.partials._actions', ['actionJobs' => [], 'isProductionManager' => false])
+<script>Prod.live('');</script>
 @endsection

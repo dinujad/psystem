@@ -43,7 +43,11 @@
         <div class="dlv-note">This parcel was not accepted by Fardar. Correct the details and send it again.</div>
     @endif
 
-    @if(! $transaction && ! $retry)
+    @if($job)
+        <div class="dlv-note">For production job <a href="{{ route('production.show', $job) }}">{{ $job->job_number }}</a>, {{ $job->title }}.</div>
+    @endif
+
+    @if(! $transaction && ! $retry && ! $job)
         <div class="dlv-card">
             <h2>Which invoice is this for?</h2>
             <input type="search" id="saleSearch" placeholder="Search by invoice no., customer name or phone" autocomplete="off" style="margin-top:0;">
@@ -64,6 +68,7 @@
     <form method="POST" action="{{ route('delivery.store') }}" id="parcelForm">
         @csrf
         <input type="hidden" name="transaction_id" value="{{ optional($transaction)->id }}">
+        <input type="hidden" name="production_job_id" value="{{ optional($job)->id }}">
         <input type="hidden" name="retry_id" value="{{ optional($retry)->id }}">
 
         <div class="dlv-cols">

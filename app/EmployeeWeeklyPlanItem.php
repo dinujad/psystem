@@ -10,11 +10,13 @@ class EmployeeWeeklyPlanItem extends Model
         'employee_weekly_plan_id', 'category_id', 'day_of_week', 'title', 'description', 'task_time',
         'checklist_count', 'allocated_minutes', 'completed_count', 'is_completed', 'completed_at',
         'started_at', 'ended_at', 'status', 'performance_tier', 'earned_star', 'early_start',
-        'source', 'sort_order',
+        'source', 'sort_order', 'finish_note', 'check_status', 'check_note', 'checked_by',
+        'needs_check', 'proof_file', 'carried_due', 'assigned_by', 'near_sent_at', 'start_sent_at', 'late_sent_at',
     ];
 
     protected $casts = [
         'is_completed' => 'boolean',
+        'needs_check'  => 'boolean',
         'earned_star'  => 'boolean',
         'early_start'  => 'boolean',
         'completed_at' => 'datetime',

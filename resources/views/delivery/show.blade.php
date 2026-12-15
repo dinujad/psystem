@@ -82,6 +82,9 @@
                         @endif
                     </td>
                 </tr>
+                @if($parcel->productionJob)
+                    <tr><td>Production job</td><td><a href="{{ route('production.show', $parcel->productionJob) }}">{{ $parcel->productionJob->job_number }}</a></td></tr>
+                @endif
                 <tr><td>Order number at Fardar</td><td>{{ $parcel->order_id ?: '—' }}</td></tr>
                 <tr><td>What is inside</td><td>{{ $parcel->parcel_description }}</td></tr>
                 <tr><td>Weight</td><td>{{ $parcel->parcel_weight }} kg</td></tr>

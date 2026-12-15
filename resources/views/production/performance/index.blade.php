@@ -1,0 +1,81 @@
+@extends('layouts.app')
+@section('title', 'Production Performance')
+
+@section('css')
+@include('production.performance._style')
+@endsection
+
+@section('content')
+<div class="pp">
+    <h1>Production Performance</h1>
+    <p class="pp-sub">Who is working, who is free and how well everybody works.</p>
+    <nav class="pp-tabs">
+        @foreach(['live' => 'Now', 'ranking' => 'Ranking', 'employees' => 'Employee reports', 'breaks' => 'Breaks', 'handovers' => 'Work given to others', 'times' => 'Correct times', 'ratings' => 'Final ratings'] as $key => $label)
+        <a href="{{ route('production.performance', ['tab' => $key]) }}" class="{{ $tab === $key ? 'on' : '' }}">{{ $label }}{{ $key === 'ratings' && $waitingCount ? ' ('.$waitingCount.')' : '' }}</a>
+        @endforeach
+    </nav>
+
+    @if($tab === 'live')
+    <div id="ppLive">@include('production.performance._live')</div>
+    @elseif($tab === 'ranking')
+    @include('production.performance._ranking')
+    @elseif($tab === 'employees')
+    @include('production.performance._data')
+    @include('production.performance._period', ['keep' => ['tab' => 'employees'], 'people' => $staff])
+    @if($person)
+    @php $liveRow = $team['rows'][$person['id']] ?? null; @endphp
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px;">
+        <h2 style="margin:0;font-size:20px;font-weight:800;">{{ $person['name'] }}</h2>
+        <span class="pp-dim">{{ $person['sections'] ?: 'Office' }}</span>
+        @if($liveRow)
+        <span class="pp-state {{ $liveRow['state'] }}">{{ \App\Services\ProductionPerformance::STATES[$liveRow['state']] }}{{ $liveRow['since'] ? ' '.\App\ProductionJobStage::duration($liveRow['minutes']) : '' }}</span>
+        <button type="button" class="pp-btn main" onclick="Assign.open({{ $person['id'] }})">Assign work</button>
+        <button type="button" class="pp-btn" onclick="Handover.open({{ $person['id'] }})">Give work to others</button>
+        @endif
+    </div>
+    @include('production.performance._person', ['own' => false, 'ranked' => count(array_filter($rows, fn ($r) => $r['rank']))])
+    @else
+    <div class="pp-card pp-scroll">
+        <table class="pp-table">
+            <thead><tr><th>Employee</th><th class="num">At work</th><th class="num">Production</th><th class="num">To-do</th><th class="num">Break</th><th class="num">Free</th><th class="num">Busy</th><th></th></tr></thead>
+            <tbody>
+            @foreach($rows as $id => $r)
+                <tr>
+                    <td><b>{{ $r['name'] }}</b><br><small>{{ $r['sections'] ?: 'Office' }}</small></td>
+                    @foreach(['attended', 'job', 'todo', 'break', 'free'] as $k)
+                    <td class="num">{{ \App\ProductionJobStage::duration($r[$k]) }}</td>
+                    @endforeach
+                    <td class="num">{{ $r['busy'] }}%</td>
+                    <td class="num"><a class="pp-btn" href="{{ route('production.performance', ['tab' => 'employees', 'user' => $id, 'period' => $period, 'from' => $from->toDateString(), 'to' => $to->toDateString()]) }}">Full report</a></td>
+                </tr>
+            @endforeach
+            </tbody>
+        </table>
+    </div>
+    @endif
+    @elseif($tab === 'breaks' || $tab === 'handovers' || $tab === 'times')
+    @include('production.performance._'.$tab)
+    @else
+    <div class="pp-card">
+        <h2>Finished jobs waiting for a final rating</h2>
+        @if($waitingRatings)
+        @include('production.performance._final')
+        @else
+        <div class="pp-empty">Every finished job is rated.</div>
+        @endif
+    </div>
+    @endif
+</div>
+@if($tab === 'ratings')
+@include('production.partials._actions', ['actionJobs' => []])
+@elseif($tab === 'live' || $tab === 'employees')
+@include('production.performance._assign')
+@include('partials.handover')
+@endif
+@endsection
+
+@section('javascript')
+@if($tab === 'live')
+<script>Assign.live('ppLive', {!! json_encode(route('production.performance.live'), JSON_HEX_TAG) !!});</script>
+@endif
+@endsection

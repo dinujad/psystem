@@ -218,7 +218,10 @@ class AdminSidebarMenu
                         $sub->url(route('production.manager'), $pmDashLabel, ['icon' => '', 'active' => request()->segment(1) == 'production' && request()->segment(2) == 'manager']);
                     }
                     if ($is_admin || auth()->user()->can('production.access')) {
-                        $sub->url(route('production.index'), 'Production Board', ['icon' => '', 'active' => request()->segment(1) == 'production' && ! in_array(request()->segment(2), ['team', 'jobs', 'section', 'create', 'start-job', 'manager', 'approvals'])]);
+                        $sub->url(route('production.index'), 'Production Board', ['icon' => '', 'active' => request()->segment(1) == 'production' && ! in_array(request()->segment(2), ['team', 'jobs', 'section', 'create', 'start-job', 'manager', 'approvals', 'performance'])]);
+                    }
+                    if ($is_admin || $canProductionManager) {
+                        $sub->url(route('production.performance'), 'Production Performance', ['icon' => '', 'active' => request()->segment(1) == 'production' && request()->segment(2) == 'performance']);
                     }
                     if ($is_admin) {
                         $sub->url(route('production.start-job'), 'Start Job', ['icon' => '', 'active' => request()->segment(1) == 'production' && request()->segment(2) == 'start-job']);

@@ -3,21 +3,25 @@
 namespace App\Http\Controllers;
 
 use App\BusinessLocation;
+use App\Http\Controllers\Concerns\ProductionAccess;
 use App\InventoryMaterial;
 use App\Product;
 use App\ProductionEmployeeRating;
 use App\ProductionJob;
-use App\ProductionJobFile;
-use App\ProductionJobMaterial;
 use App\ProductionJobAssignment;
+use App\ProductionJobFile;
+use App\ProductionJobItem;
+use App\ProductionJobMaterial;
 use App\ProductionJobSectionPlan;
 use App\ProductionJobStage;
 use App\ProductionJobTask;
 use App\ProductionMaterialRequest;
+use App\ProductionRework;
 use App\ProductionStageApproval;
 use App\ProductionStageEmployee;
 use App\PurchaseLine;
 use App\Services\ProductionCostService;
+use App\Services\ProductionFlow;
 use App\Services\ProductionNotifier;
 use App\Services\WhatsappLidResolver;
 use App\Transaction;
@@ -33,132 +37,7 @@ use Illuminate\Support\Facades\DB;
 
 class ProductionController extends Controller
 {
-    private function checkAccess()
-    {
-        if ($this->isAdmin() || auth()->user()->can('production.access') || auth()->user()->can('production.manager')) {
-            return;
-        }
-
-        if (ProductionStageEmployee::where('user_id', auth()->id())->exists()) {
-            return;
-        }
-
-        abort(403, 'Unauthorized.');
-    }
-
-    private function isProductionManager(): bool
-    {
-        return auth()->user()->can('production.manager');
-    }
-
-    private function checkManagerAccess()
-    {
-        if (! $this->isProductionManager()) {
-            abort(403, 'Production Manager access required.');
-        }
-    }
-
-    private function checkTeamAdmin()
-    {
-        $businessId = session('business.id');
-        if (! auth()->user()->hasRole('Admin#' . $businessId) && ! $this->isAdmin()) {
-            abort(403, 'Only admin can manage production teams.');
-        }
-    }
-
-    private function isAdmin(): bool
-    {
-        return auth()->user()->can('send_notifications');
-    }
-
-    private function hasFullProductionAccess(): bool
-    {
-        return $this->isAdmin()
-            || auth()->user()->can('production.access')
-            || auth()->user()->can('production.manager');
-    }
-
-    private function assignedStages(): array
-    {
-        return ProductionStageEmployee::stagesForUser(auth()->id());
-    }
-
-    private function canAccessStage(string $stage): bool
-    {
-        if ($this->hasFullProductionAccess()) {
-            return true;
-        }
-
-        return in_array($stage, $this->assignedStages(), true);
-    }
-
-    private function canAccessJob(ProductionJob $job): bool
-    {
-        if ($this->hasFullProductionAccess()) {
-            return true;
-        }
-
-        if (! $this->canAccessStage($job->current_stage)) {
-            return false;
-        }
-
-        $userId = auth()->id();
-        $stage  = $job->current_stage;
-
-        $isHead = ProductionStageEmployee::where('stage', $stage)
-            ->where('user_id', $userId)
-            ->where('is_head', true)
-            ->exists();
-
-        if ($isHead) {
-            return true;
-        }
-
-        $hasStageAssignments = ProductionJobAssignment::where('job_id', $job->id)
-            ->where('stage', $stage)
-            ->exists();
-
-        if (! $hasStageAssignments) {
-            return true;
-        }
-
-        return ProductionJobAssignment::where('job_id', $job->id)
-            ->where('stage', $stage)
-            ->where('user_id', $userId)
-            ->exists();
-    }
-
-    private function isProductionSupervisor(): bool
-    {
-        return ProductionStageEmployee::where('stage', 'production')
-            ->where('user_id', auth()->id())
-            ->where('is_head', true)
-            ->exists();
-    }
-
-    /** Workshop team can request materials; Production Manager issues after approve. */
-    private function canRequestMaterials(ProductionJob $job): bool
-    {
-        if ($job->current_stage !== 'production') {
-            return false;
-        }
-
-        if ($this->hasFullProductionAccess() || $this->isProductionSupervisor()) {
-            return true;
-        }
-
-        if (! $this->canAccessStage('production')) {
-            return false;
-        }
-
-        return $this->canAccessJob($job);
-    }
-
-    /** Direct issue / approve material requests (Production Manager). */
-    private function canIssueMaterials(ProductionJob $job): bool
-    {
-        return $this->canRequestMaterials($job) && $this->isProductionManager();
-    }
+    use ProductionAccess;
 
     private function businessUsers()
     {
@@ -194,9 +73,10 @@ class ProductionController extends Controller
         $stageFilter = $request->get('stage');
         $search      = $request->get('q');
 
-        $query = ProductionJob::with(['files', 'latestStage.movedBy', 'creator', 'materials', 'stageHistory', 'inquiry'])
+        $query = ProductionJob::with(['files', 'latestStage.movedBy', 'creator', 'materials', 'stageHistory', 'inquiry', 'sale'])
+            ->notCancelled()
             ->orderByRaw("FIELD(current_stage,'design','printing','production','quality','dispatch','completed')")
-            ->orderByDesc('id');
+            ->workOrder();
 
         if ($stageFilter && $stageFilter !== 'all') {
             $query->where('current_stage', $stageFilter);
@@ -276,35 +156,49 @@ class ProductionController extends Controller
         $search = $request->get('q');
         $filter = $request->get('filter', 'all');
 
-        $query = ProductionJob::with(['files', 'creator', 'sectionPlans', 'tasks', 'assignments.user'])
-            ->where('current_stage', $stage)
-            ->orderByDesc('id');
+        $jobs = $this->sectionJobs($stage, $search)->where('current_stage', $stage)->workOrder()->get();
 
-        if ($search) {
-            $query->where(fn ($q) =>
-                $q->where('customer_name', 'like', "%{$search}%")
-                  ->orWhere('job_number', 'like', "%{$search}%")
-                  ->orWhere('title', 'like', "%{$search}%")
-                  ->orWhere('customer_phone', 'like', "%{$search}%")
-            );
+        $openStages = ProductionJobStage::with('sessions.user')->whereIn('job_id', $jobs->pluck('id'))
+            ->where('stage', $stage)
+            ->whereNull('completed_at')
+            ->get()
+            ->keyBy('job_id');
+
+        // new, progress, paused, ready or hold
+        $workStatus = [];
+        foreach ($jobs as $job) {
+            $record = $openStages->get($job->id);
+            $workStatus[$job->id] = $job->status === 'hold' ? 'hold' : ($record ? $record->workStatus() : 'new');
+        }
+        $counts = array_count_values($workStatus) + ['new' => 0, 'progress' => 0, 'paused' => 0, 'ready' => 0, 'hold' => 0];
+
+        // Jobs on their way here, and jobs this section passed on in the last 30 days.
+        $before = array_slice(ProductionStageEmployee::workableStages(), 0, array_search($stage, ProductionStageEmployee::workableStages(), true));
+        $coming = $this->sectionJobs($stage, $search)->throughStage($stage)->whereIn('current_stage', $before ?: ['none'])->workOrder();
+        $sentOn = $this->sectionJobs($stage, $search)->where('current_stage', '!=', $stage)
+            ->whereHas('stageHistory', fn ($h) => $h->where('stage', $stage)->where('completed_at', '>=', now()->subDays(30)))
+            ->orderByDesc('updated_at');
+
+        $stats = [
+            'all'      => $jobs->count(),
+            'new'      => $counts['new'],
+            'progress' => $counts['progress'] + $counts['paused'],
+            'ready'    => $counts['ready'],
+            'hold'     => $counts['hold'],
+            'coming'   => (clone $coming)->count(),
+            'sent'     => (clone $sentOn)->count(),
+        ];
+        if (! isset($stats[$filter])) {
+            $filter = 'all';
         }
 
-        if (! $this->hasFullProductionAccess()) {
-            $userId = auth()->id();
-            $isHead = ProductionStageEmployee::where('stage', $stage)
-                ->where('user_id', $userId)
-                ->where('is_head', true)
-                ->exists();
-
-            if (! $isHead) {
-                $query->where(function ($q) use ($userId, $stage) {
-                    $q->whereDoesntHave('assignments', fn ($a) => $a->where('stage', $stage))
-                        ->orWhereHas('assignments', fn ($a) => $a->where('stage', $stage)->where('user_id', $userId));
-                });
-            }
+        $elsewhere = in_array($filter, ['coming', 'sent'], true);
+        if ($elsewhere) {
+            $jobs = ($filter === 'coming' ? $coming : $sentOn)->limit(100)->get();
+        } elseif ($filter !== 'all') {
+            $wanted = $filter === 'progress' ? ['progress', 'paused'] : [$filter];
+            $jobs = $jobs->filter(fn ($job) => in_array($workStatus[$job->id], $wanted, true))->values();
         }
-
-        $jobs = $query->get();
 
         $pendingApprovals = ProductionStageApproval::pending()
             ->whereIn('job_id', $jobs->pluck('id'))
@@ -312,60 +206,22 @@ class ProductionController extends Controller
             ->get()
             ->keyBy('job_id');
 
-        $openStages = ProductionJobStage::whereIn('job_id', $jobs->pluck('id'))
-            ->where('stage', $stage)
-            ->whereNull('completed_at')
-            ->get()
-            ->keyBy('job_id');
-
-        $taskStatus = function (ProductionJob $job) use ($openStages): string {
-            $record = $openStages->get($job->id);
-            if (! $record || ! $record->task_started_at) {
-                return 'new';
+        $flow       = app(ProductionFlow::class);
+        $actionJobs = [];
+        $dues       = [];
+        if (! $elsewhere) {
+            foreach ($jobs as $job) {
+                $actionJobs[$job->id] = $this->actionData($job, $flow);
+                $dues[$job->id]       = $stage === 'dispatch' ? $flow->dueInfo($job) : null;
             }
-            if (! $record->task_ended_at) {
-                return 'progress';
-            }
-
-            return 'ready';
-        };
-
-        $stats = [
-            'total'    => $jobs->count(),
-            'new'      => $jobs->filter(fn ($j) => $taskStatus($j) === 'new')->count(),
-            'progress' => $jobs->filter(fn ($j) => $taskStatus($j) === 'progress')->count(),
-            'ready'    => $jobs->filter(fn ($j) => $taskStatus($j) === 'ready')->count(),
-        ];
-
-        if ($filter !== 'all') {
-            $jobs = $jobs->filter(fn ($j) => $taskStatus($j) === $filter)->values();
         }
 
         $stages         = ProductionJob::allStages();
         $stageLabel     = $stages[$stage];
         $stageColor     = ProductionJob::stageColor($stage);
-        $nextStage      = ProductionJob::nextStage($stage);
-        $nextStageLabel = $nextStage ? ($stages[$nextStage] ?? ucfirst($nextStage)) : null;
-        $prevStage      = ProductionJob::prevStage($stage);
-        $prevStageLabel = $prevStage ? ($stages[$prevStage] ?? ucfirst($prevStage)) : null;
         $isAdmin        = $this->hasFullProductionAccess();
-        $workableStages = ProductionStageEmployee::workableStages();
-        $myStages       = $this->hasFullProductionAccess() ? $workableStages : $this->assignedStages();
+        $myStages       = $isAdmin ? ProductionStageEmployee::workableStages() : $this->assignedStages();
         $sectionHead    = ProductionStageEmployee::headForStage($stage)?->load('user');
-
-        // Employees of the previous section — each can be rated individually.
-        $prevStageEmployees = $prevStage
-            ? ProductionStageEmployee::with('user')->where('stage', $prevStage)->get()->map(function ($e) {
-                $u = $e->user;
-                $name = $u ? trim(($u->surname ?? '') . ' ' . ($u->first_name ?? '') . ' ' . ($u->last_name ?? '')) : '';
-                return [
-                    'user_id'  => $e->user_id,
-                    'name'     => $name ?: ($u->username ?? 'Employee'),
-                    'initials' => $u ? $this->userInitials($u) : 'U',
-                    'is_head'  => (bool) $e->is_head,
-                ];
-            })->values()
-            : collect();
 
         $isProductionManager = $this->isProductionManager();
 
@@ -380,12 +236,64 @@ class ProductionController extends Controller
             \Log::warning('section attendance widget failed: '.$e->getMessage());
         }
 
+        $waitingRatings = $this->canAccessStage($stage) ? $flow->waitingForFinalRating((int) auth()->id(), $stage) : [];
+
         return view('production.section', compact(
-            'stage', 'stageLabel', 'stageColor', 'jobs', 'openStages', 'stats',
-            'search', 'filter', 'nextStage', 'nextStageLabel', 'isAdmin',
-            'myStages', 'stages', 'sectionHead', 'prevStage', 'prevStageLabel',
-            'prevStageEmployees', 'pendingApprovals', 'isProductionManager', 'myWork'
+            'waitingRatings', 'stage', 'stageLabel', 'stageColor', 'jobs', 'openStages', 'workStatus', 'stats',
+            'search', 'filter', 'elsewhere', 'isAdmin', 'myStages', 'stages', 'sectionHead',
+            'pendingApprovals', 'isProductionManager', 'myWork', 'actionJobs', 'dues'
         ));
+    }
+
+    /** Jobs of a section this user may see: the head sees all, others their own and the unassigned ones. */
+    private function sectionJobs(string $stage, ?string $search)
+    {
+        $query = ProductionJob::with(['files', 'items', 'sectionPlans', 'tasks', 'assignments.user', 'parent.sale', 'sale'])->notCancelled();
+
+        if ($search) {
+            $query->where(fn ($q) =>
+                $q->where('customer_name', 'like', "%{$search}%")
+                  ->orWhere('job_number', 'like', "%{$search}%")
+                  ->orWhere('title', 'like', "%{$search}%")
+                  ->orWhere('customer_phone', 'like', "%{$search}%")
+            );
+        }
+
+        $userId = auth()->id();
+        $seesAll = $this->hasFullProductionAccess()
+            || ProductionStageEmployee::where('stage', $stage)->where('user_id', $userId)->where('is_head', true)->exists();
+        if (! $seesAll) {
+            $query->where(function ($q) use ($userId, $stage) {
+                $q->whereDoesntHave('assignments', fn ($a) => $a->ofTeam($stage))
+                    ->orWhereHas('assignments', fn ($a) => $a->where('stage', $stage)->where('user_id', $userId));
+            });
+        }
+
+        return $query;
+    }
+
+    /** What the action windows need to know about a job. */
+    private function actionData(ProductionJob $job, ProductionFlow $flow): array
+    {
+        $labels = ProductionJob::allStages();
+        $named  = fn (array $keys) => array_map(fn ($key) => ['key' => $key, 'label' => $labels[$key]], $keys);
+        $before = $job->earlierStages();
+
+        return [
+            'id'      => $job->id,
+            'number'  => $job->job_number,
+            'title'   => $job->title,
+            'stage'   => $job->current_stage,
+            'label'   => $labels[$job->current_stage],
+            'later'   => $named($job->laterStages()),
+            'earlier' => $named($before),
+            'rate'    => $before && $job->current_stage !== 'completed'
+                ? $flow->workers($job, end($before))->where('id', '!=', auth()->id())->map(fn ($user) => [
+                    'id' => $user->id, 'name' => ProductionJobAssignment::userDisplayName($user),
+                ])->values()->all()
+                : [],
+            'items'   => $job->items->map(fn ($item) => ['id' => $item->id, 'name' => $item->name, 'quantity' => (float) $item->quantity])->all(),
+        ];
     }
 
     // ── Create job (manual or from inquiry) ──────────────────────────────────
@@ -443,7 +351,9 @@ class ProductionController extends Controller
             $this->attachFiles($job, $request->file('files'), $request->input('file_labels', []));
         }
 
-        app(ProductionNotifier::class)->notifyStageTeam('design', $job);
+        $flow = app(ProductionFlow::class);
+        $flow->autoLinkJob($job, (int) session('user.business_id'));
+        $flow->later(fn () => app(ProductionNotifier::class)->notifyStageTeam('design', $job->fresh()));
 
         return redirect()->route('production.show', $job)->with('success', "Job {$job->job_number} created.");
     }
@@ -460,6 +370,11 @@ class ProductionController extends Controller
         $inquiryId = $request->get('inquiry_id');
         $inquiry   = $inquiryId ? WhatsappChatAssignment::find($inquiryId) : null;
 
+        // Started from an invoice: its customer and products are filled in.
+        $saleId = old('sale_id', $request->get('sale_id'));
+        $sale   = $saleId ? Transaction::with(['contact', 'sell_lines.product', 'sell_lines.variations'])
+            ->where('business_id', session('user.business_id'))->where('type', 'sell')->where('status', 'final')->find($saleId) : null;
+
         $stages         = ProductionJob::allStages();
         $workableStages = ProductionStageEmployee::workableStages();
         $stageEmployees = ProductionStageEmployee::groupedByStage();
@@ -469,7 +384,7 @@ class ProductionController extends Controller
         }
 
         return view('production.start-job', compact(
-            'inquiry', 'stages', 'workableStages', 'stageEmployees', 'stageHeads'
+            'inquiry', 'sale', 'stages', 'workableStages', 'stageEmployees', 'stageHeads'
         ));
     }
 
@@ -577,10 +492,26 @@ class ProductionController extends Controller
             'materials'        => ['nullable', 'array'],
             'materials.*.material_id' => ['required_with:materials', 'integer', 'exists:inventory_materials,id'],
             'materials.*.quantity'    => ['required_with:materials', 'numeric', 'min:0.001'],
+            'materials.*.stage'       => ['nullable', 'string', 'in:' . implode(',', $workableStages)],
             'assignments'             => ['nullable', 'array'],
             'assignments.*'           => ['nullable', 'array'],
             'assignments.*.*'         => ['integer', 'exists:users,id'],
-        ]);
+            'route'                   => ['required', 'array', 'min:1'],
+            'route.*'                 => ['string', 'in:' . implode(',', $workableStages)],
+            'items'                   => ['nullable', 'array'],
+            'items.*.name'            => ['nullable', 'string', 'max:200'],
+            'items.*.quantity'        => ['nullable', 'numeric', 'min:0.001'],
+            'sale_id'                 => ['nullable', 'integer'],
+        ], ['route.required' => 'Choose at least one section for the job.']);
+
+        $route = array_values(array_intersect($workableStages, $data['route']));
+        $sale  = ! empty($data['sale_id'])
+            ? Transaction::where('business_id', session('user.business_id'))->where('type', 'sell')->where('status', 'final')->findOrFail($data['sale_id'])
+            : null;
+        // Nothing is planned for a section the job does not go to.
+        $data['assignments'] = array_intersect_key($data['assignments'] ?? [], array_flip($route));
+        $data['sections']    = array_intersect_key($data['sections'] ?? [], array_flip($route));
+        $data['tasks']       = array_filter($data['tasks'] ?? [], fn ($task) => in_array($task['stage'], $route, true));
 
         $stageTeams = ProductionStageEmployee::groupedByStage();
         foreach ($data['assignments'] ?? [] as $stage => $userIds) {
@@ -608,7 +539,7 @@ class ProductionController extends Controller
         $job      = null;
 
         try {
-            DB::transaction(function () use ($request, $data, $customerPhone, $workableStages, &$job) {
+            DB::transaction(function () use ($request, $data, $customerPhone, $workableStages, $route, $sale, &$job) {
             $job = ProductionJob::create([
                 'job_number'       => ProductionJob::generateJobNumber(),
                 'inquiry_id'       => $data['inquiry_id'] ?? null,
@@ -619,15 +550,23 @@ class ProductionController extends Controller
                 'google_drive_url' => $data['google_drive_url'] ?? null,
                 'priority'         => $data['priority'],
                 'due_date'         => $data['due_date'] ?? null,
-                'current_stage'    => 'design',
+                'current_stage'    => $route[0],
+                'route'            => $route === $workableStages ? null : $route,
+                'sale_id'          => $sale ? $sale->id : null,
                 'created_by'       => auth()->id(),
                 'started_at'       => now(),
             ]);
 
+            foreach ($data['items'] ?? [] as $item) {
+                if (trim((string) ($item['name'] ?? '')) !== '') {
+                    ProductionJobItem::create(['job_id' => $job->id, 'name' => trim($item['name']), 'quantity' => $item['quantity'] ?? 1]);
+                }
+            }
+
             ProductionJobStage::create([
                 'job_id'     => $job->id,
-                'stage'      => 'design',
-                'notes'      => 'Job started by admin — sent to Design Team.',
+                'stage'      => $route[0],
+                'notes'      => 'Job started — sent to '.ProductionJob::allStages()[$route[0]].'.',
                 'moved_by'   => auth()->id(),
                 'started_at' => now(),
             ]);
@@ -664,7 +603,7 @@ class ProductionController extends Controller
                 if (empty($row['material_id']) || empty($row['quantity'])) {
                     continue;
                 }
-                $this->issueMaterialToJob($job, (int) $row['material_id'], (float) $row['quantity'], 'production');
+                $this->issueMaterialToJob($job, (int) $row['material_id'], (float) $row['quantity'], $row['stage'] ?? (in_array('production', $route, true) ? 'production' : $route[0]));
             }
 
             foreach ($data['assignments'] ?? [] as $stage => $userIds) {
@@ -689,7 +628,9 @@ class ProductionController extends Controller
             return back()->withInput()->withErrors(['materials' => $e->getMessage()]);
         }
 
-        $notifier->notifyStageTeam('design', $job);
+        $flow = app(ProductionFlow::class);
+        $flow->autoLinkJob($job, (int) session('user.business_id'));
+        $flow->later(fn () => $notifier->notifyStageTeam($route[0], $job->fresh()));
 
         $customerNotified = false;
         if ($request->boolean('notify_customer', true) && $job->customer_phone) {
@@ -712,7 +653,9 @@ class ProductionController extends Controller
 
     private function issueMaterialToJob(ProductionJob $job, int $materialId, float $quantity, string $stage = 'production'): ProductionJobMaterial
     {
-        $material = InventoryMaterial::findOrFail($materialId);
+        // Locked, so two people cannot issue the same stock.
+        return DB::transaction(function () use ($job, $materialId, $quantity, $stage) {
+        $material = InventoryMaterial::lockForUpdate()->findOrFail($materialId);
 
         if (! $material->hasEnoughStock($quantity)) {
             throw new \RuntimeException(
@@ -730,6 +673,7 @@ class ProductionController extends Controller
             'unit_price'  => $material->price_per_unit,
             'added_by'    => auth()->id(),
         ]);
+        });
     }
 
     // ── Admin: all jobs list ──────────────────────────────────────────────────
@@ -758,7 +702,9 @@ class ProductionController extends Controller
             if ($status === 'completed') {
                 $q->where('current_stage', 'completed');
             } elseif ($status === 'ongoing') {
-                $q->where('current_stage', '!=', 'completed');
+                $q->where('current_stage', '!=', 'completed')->where('status', 'active');
+            } elseif (in_array($status, ['hold', 'cancelled'], true)) {
+                $q->where('status', $status);
             }
 
             if ($stage && $stage !== 'all') {
@@ -766,7 +712,7 @@ class ProductionController extends Controller
             }
         };
 
-        $query = ProductionJob::with(['creator', 'latestStage.movedBy', 'product', 'materials', 'stageHistory', 'inquiry'])->orderByDesc('id');
+        $query = ProductionJob::with(['creator', 'latestStage.movedBy', 'product', 'materials', 'stageHistory', 'inquiry', 'sale'])->orderByDesc('id');
         $applyFilters($query);
 
         $jobs   = $query->paginate(25)->withQueryString();
@@ -793,7 +739,9 @@ class ProductionController extends Controller
         }
         $statusCounts = [
             'all'       => (clone $baseCount)->count(),
-            'ongoing'   => (clone $baseCount)->where('current_stage', '!=', 'completed')->count(),
+            'ongoing'   => (clone $baseCount)->where('current_stage', '!=', 'completed')->where('status', 'active')->count(),
+            'hold'      => (clone $baseCount)->where('status', 'hold')->count(),
+            'cancelled' => (clone $baseCount)->where('status', 'cancelled')->count(),
             'completed' => (clone $baseCount)->where('current_stage', 'completed')->count(),
         ];
 
@@ -805,22 +753,26 @@ class ProductionController extends Controller
     public function show(ProductionJob $job)
     {
         $this->checkAccess();
-        if (! $this->canAccessJob($job)) {
-            abort(403, 'You are not assigned to this production section.');
+        if (! $this->canViewJob($job)) {
+            abort(403, 'This job does not go through your section.');
         }
 
         $job->load([
-            'inquiry.agent', 'creator', 'files.uploader',
-            'stageHistory.movedBy', 'product',
+            'inquiry.agent', 'creator', 'files.uploader', 'items', 'reworks.faultUser', 'events.user',
+            'parent.files.uploader', 'parent.sale', 'parts', 'sale', 'tasks.completedBy',
+            'stageHistory.movedBy', 'stageHistory.sessions.user', 'product',
             'materials.material.unit', 'materials.addedBy',
             'sectionPlans', 'tasks', 'assignments.user',
         ]);
 
         $stages    = ProductionJob::allStages();
-        $nextStage = ProductionJob::nextStage($job->current_stage);
+        $flow      = app(ProductionFlow::class);
         $isAdmin   = $this->hasFullProductionAccess();
-        $canDoTask = $this->canAccessStage($job->current_stage);
-        $canAdvance = $isAdmin || ($canDoTask && $nextStage);
+        $canDoTask = $this->canAccessJob($job);
+        $actionJob = $this->actionData($job, $flow);
+        $due       = $flow->dueInfo($job);
+        $parcel    = $flow->parcel($job);
+        $canSeeInvoice = $isAdmin || in_array('dispatch', $this->assignedStages(), true);
         $canRequestMaterials = $this->canRequestMaterials($job);
         $canIssueMaterials = $this->canIssueMaterials($job);
         $isProductionManager = $this->isProductionManager();
@@ -842,14 +794,19 @@ class ProductionController extends Controller
             ->first();
 
         $productionStageRecord = $job->stageHistory->where('stage', 'production')->first();
-        $sectionDashboardUrl   = route('production.section', $job->current_stage);
+        $myStages              = $this->assignedStages();
+        $sectionDashboardUrl   = $isAdmin && $job->current_stage === 'completed'
+            ? route('production.index')
+            : route('production.section', $isAdmin || in_array($job->current_stage, $myStages, true) ? $job->current_stage : $myStages[0]);
 
         // Per-employee ratings grouped by the stage that was rated.
         $employeeRatings = ProductionEmployeeRating::with(['ratedUser', 'ratedBy'])
             ->where('job_id', $job->id)
             ->orderBy('id')
-            ->get()
-            ->groupBy('rated_stage');
+            ->get();
+        $finalRatings    = $employeeRatings->where('is_final', true);
+        $employeeRatings = $employeeRatings->where('is_final', false)->groupBy('rated_stage');
+        $finalToRate     = $this->canRateFinal($job) ? app(ProductionFlow::class)->finalRating($job, (int) auth()->id()) : null;
 
         $costService  = app(ProductionCostService::class);
         $materialCost = $costService->materialCost($job);
@@ -860,11 +817,11 @@ class ProductionController extends Controller
         $stageCosts   = $isAdmin ? $costService->stageCostBreakdown($job) : [];
 
         return view('production.show', compact(
-            'job', 'stages', 'nextStage', 'canAdvance', 'isAdmin',
+            'job', 'stages', 'isAdmin', 'actionJob', 'due', 'parcel', 'canSeeInvoice',
             'currentStageRecord', 'canDoTask', 'canIssueMaterials', 'canRequestMaterials', 'productionStageRecord', 'sectionDashboardUrl',
-            'employeeRatings', 'materialCost', 'stageCost', 'totalCost', 'jobRevenue', 'jobProfit', 'stageCosts',
+            'employeeRatings', 'finalRatings', 'finalToRate', 'materialCost', 'stageCost', 'totalCost', 'jobRevenue', 'jobProfit', 'stageCosts',
             'isProductionManager', 'pendingApproval', 'pendingMaterialRequests'
-        ));
+        ) + ['history' => $flow->history($job), 'isMonitor' => $this->isMonitor()]);
     }
 
     // ── Edit job ─────────────────────────────────────────────────────────────
@@ -875,7 +832,12 @@ class ProductionController extends Controller
         if (! $this->hasFullProductionAccess()) {
             abort(403, 'Only admin can edit production jobs.');
         }
-        return view('production.edit', compact('job'));
+        return view('production.edit', [
+            'job'            => $job->load('assignments'),
+            'stages'         => ProductionJob::allStages(),
+            'workableStages' => ProductionStageEmployee::workableStages(),
+            'stageEmployees' => ProductionStageEmployee::groupedByStage(),
+        ]);
     }
 
     public function update(Request $request, ProductionJob $job)
@@ -891,80 +853,98 @@ class ProductionController extends Controller
             'google_drive_url' => ['nullable', 'url', 'max:500'],
             'priority'         => ['required', 'in:low,normal,high,urgent'],
             'due_date'         => ['nullable', 'date'],
+            'route'            => ['nullable', 'array'],
+            'route.*'          => ['string', 'in:' . implode(',', ProductionStageEmployee::workableStages())],
+            'assignments'      => ['nullable', 'array'],
+            'assignments.*.*'  => ['integer', 'exists:users,id'],
+            'assign_reason'    => ['nullable', 'string', 'max:500'],
         ]);
+        $named = fn () => ProductionJobAssignment::where('job_id', $job->id)->get()->groupBy('stage')->map(fn ($rows) => $rows->pluck('user_id')->map(fn ($id) => (int) $id)->sort()->values()->all())->all();
+        $was = $named();
+        $ahead = $job->current_stage === 'completed' ? [] : array_merge([$job->current_stage], $job->laterStages());
+        $removed = [];
+        foreach ($was as $stage => $ids) {
+            if (in_array($stage, $ahead, true)) {
+                $active = array_map('intval', ProductionStageEmployee::activeIds($stage));
+                $removed = array_merge($removed, array_diff(array_intersect($ids, $active), array_map('intval', $data['assignments'][$stage] ?? [])));
+            }
+        }
+        if ($removed && trim((string) ($data['assign_reason'] ?? '')) === '') {
+            return back()->withInput()->withErrors(['assign_reason' => 'You took somebody off this job. Write the reason.']);
+        }
 
-        $job->update($data);
+        DB::transaction(function () use ($job, $data) {
+            $job->update(collect($data)->except(['route', 'assignments', 'assign_reason'])->all());
 
-        return redirect()->route('production.show', $job)->with('success', 'Job updated.');
+            // Only the sections still to come can change.
+            if ($job->current_stage !== 'completed') {
+                $workable = ProductionStageEmployee::workableStages();
+                $ahead    = array_slice($workable, array_search($job->current_stage, $workable, true));
+                $route    = array_values(array_filter($workable, fn ($stage) => in_array($stage, $ahead, true)
+                    ? $stage === $job->current_stage || in_array($stage, $data['route'] ?? [], true)
+                    : in_array($stage, $job->routeStages(), true)));
+                $job->update(['route' => $route === $workable ? null : $route]);
+
+                $teams = ProductionStageEmployee::groupedByStage();
+                ProductionJobAssignment::where('job_id', $job->id)->whereIn('stage', $ahead)->delete();
+                foreach (array_intersect($ahead, $route) as $stage) {
+                    $chosen = array_intersect($teams[$stage]->pluck('user_id')->all(), $data['assignments'][$stage] ?? []);
+                    foreach (array_unique($chosen) as $userId) {
+                        ProductionJobAssignment::create(['job_id' => $job->id, 'stage' => $stage, 'user_id' => $userId, 'assigned_by' => auth()->id()]);
+                    }
+                }
+            }
+        });
+
+        $now = $named();
+        $label = fn ($ids) => $ids ? implode(', ', array_map(fn ($id) => \App\Services\EmployeeTodoNotifier::name($id), $ids)) : 'everybody in the section';
+        foreach (array_unique(array_merge(array_keys($was), array_keys($now))) as $stage) {
+            if (($was[$stage] ?? []) !== ($now[$stage] ?? [])) {
+                app(ProductionFlow::class)->log($job, (ProductionJob::allStages()[$stage] ?? $stage).': people changed from '.$label($was[$stage] ?? []).' to '.$label($now[$stage] ?? [])
+                    .'.'.(trim((string) ($data['assign_reason'] ?? '')) !== '' ? ' Reason: '.trim($data['assign_reason']) : ''), (int) auth()->id());
+            }
+        }
+
+        $stopped = $job->current_stage === 'completed' ? [] : app(ProductionFlow::class)->stopRemoved($job->fresh(), (int) auth()->id());
+
+        return redirect()->route('production.show', $job)->with('success', 'Job updated.'
+            .($stopped ? ' Timer stopped for '.implode(', ', $stopped).': not on this job any more.' : ''));
     }
 
     // ── Move to next stage ────────────────────────────────────────────────────
 
     public function advance(Request $request, ProductionJob $job)
     {
-        $this->checkAccess();
-        if (! $this->canAccessJob($job)) {
-            return response()->json(['success' => false, 'message' => 'You are not assigned to this production section.'], 403);
-        }
-
         $data = $request->validate([
+            'to'              => ['nullable', 'string'],
             'notes'           => ['nullable', 'string', 'max:500'],
             'stage_rate'      => ['nullable', 'numeric', 'min:0'],
             'stage_rate_notes'=> ['nullable', 'string', 'max:300'],
             'quality_rating'  => ['nullable', 'integer', 'min:1', 'max:5'],
             'quality_comment' => ['nullable', 'string', 'max:500'],
+            'confirmed'       => ['nullable', 'array'],
         ]);
 
-        $fromStage = $job->current_stage;
-        $nextStage = ProductionJob::nextStage($fromStage);
-        if (! $nextStage) {
-            return response()->json(['success' => false, 'message' => 'Already at final stage.']);
+        return $this->work($job, fn (ProductionFlow $flow) => $flow->requestMove(
+            $job, $data['to'] ?? null, collect($data)->except(['to', 'confirmed'])->all(),
+            auth()->id(), $this->isProductionManager(), $data['confirmed'] ?? []
+        ));
+    }
+
+    /** Run a workflow action. Rules that stop it come back as a message. */
+    private function work(ProductionJob $job, callable $action)
+    {
+        $this->checkAccess();
+        if (! $this->canAccessJob($job)) {
+            return response()->json(['success' => false, 'message' => 'This job is not in your section now.'], 403);
         }
-
-        $existing = ProductionStageApproval::pending()
-            ->where('job_id', $job->id)
-            ->where('from_stage', $fromStage)
-            ->first();
-
-        if ($existing) {
-            return response()->json([
-                'success' => false,
-                'pending' => true,
-                'message' => 'A move request is already waiting for Production Manager approval.',
-            ]);
+        try {
+            return response()->json($action(app(ProductionFlow::class)));
+        } catch (\PDOException $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()]);
         }
-
-        // Production Manager / Admin can move immediately; sections must request approval.
-        if ($this->isProductionManager()) {
-            return response()->json($this->executeStageAdvance($job, $data, auth()->id()));
-        }
-
-        ProductionStageApproval::create([
-            'job_id'       => $job->id,
-            'from_stage'   => $fromStage,
-            'to_stage'     => $nextStage,
-            'status'       => 'pending',
-            'requested_by' => auth()->id(),
-            'notes'        => $data['notes'] ?? null,
-            'payload'      => [
-                'notes'            => $data['notes'] ?? null,
-                'stage_rate'       => $data['stage_rate'] ?? null,
-                'stage_rate_notes' => $data['stage_rate_notes'] ?? null,
-                'quality_rating'   => $data['quality_rating'] ?? null,
-                'quality_comment'  => $data['quality_comment'] ?? null,
-            ],
-        ]);
-
-        $stages = ProductionJob::allStages();
-
-        return response()->json([
-            'success'     => true,
-            'pending'     => true,
-            'message'     => 'Move request sent to Production Manager for approval.',
-            'next_stage'  => $nextStage,
-            'stage_label' => $stages[$nextStage] ?? $nextStage,
-            'redirect'    => route('production.show', $job),
-        ]);
     }
 
     public function managerDashboard(Request $request)
@@ -972,7 +952,7 @@ class ProductionController extends Controller
         $this->checkManagerAccess();
 
         $tab = $request->get('tab', 'moves');
-        if (! in_array($tab, ['moves', 'materials'], true)) {
+        if (! in_array($tab, ['moves', 'materials', 'returns', 'settings'], true)) {
             $tab = 'moves';
         }
 
@@ -997,6 +977,17 @@ class ProductionController extends Controller
 
         $counts = $tab === 'materials' ? $materialCounts : $moveCounts;
         $stages = ProductionJob::allStages();
+
+        if ($tab === 'returns' || $tab === 'settings') {
+            $month   = preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/', (string) $request->get('month')) ? $request->get('month') : date('Y-m');
+            $returns = $tab === 'returns'
+                ? ProductionRework::with(['job', 'faultUser', 'creator'])
+                    ->whereBetween('created_at', [$month.'-01 00:00:00', date('Y-m-t', strtotime($month.'-01')).' 23:59:59'])->orderByDesc('id')->get()
+                : collect();
+            $settings = ProductionFlow::settings();
+
+            return view('production.manager', compact('tab', 'filter', 'counts', 'moveCounts', 'materialCounts', 'stages', 'month', 'returns', 'settings'));
+        }
 
         if ($tab === 'materials') {
             $query = ProductionMaterialRequest::with([
@@ -1045,18 +1036,8 @@ class ProductionController extends Controller
 
         $job = ProductionJob::findOrFail($materialRequest->job_id);
 
-        if ($job->current_stage !== 'production') {
-            $materialRequest->update([
-                'status' => 'rejected',
-                'reviewed_by' => auth()->id(),
-                'reviewed_at' => now(),
-                'review_notes' => 'Auto-rejected: job is not in Workshop.',
-            ]);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Job is not in Workshop anymore. Request closed.',
-            ], 422);
+        if ($job->status === 'cancelled') {
+            return response()->json(['success' => false, 'message' => 'This job is cancelled. Reject the request.'], 422);
         }
 
         try {
@@ -1064,7 +1045,7 @@ class ProductionController extends Controller
                 $job,
                 (int) $materialRequest->material_id,
                 (float) $materialRequest->quantity,
-                'production'
+                $materialRequest->stage ?: 'production'
             );
         } catch (\RuntimeException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
@@ -1077,10 +1058,11 @@ class ProductionController extends Controller
             'review_notes' => $data['review_notes'] ?? null,
             'issued_usage_id' => $usage->id,
         ]);
+        $this->tellMaterialRequester($materialRequest, true);
 
         return response()->json([
             'success' => true,
-            'message' => 'Approved — raw material issued to Workshop job.',
+            'message' => 'Approved. Material issued to the job.',
         ]);
     }
 
@@ -1102,6 +1084,7 @@ class ProductionController extends Controller
             'reviewed_at' => now(),
             'review_notes' => $data['review_notes'] ?? 'Rejected by Production Manager.',
         ]);
+        $this->tellMaterialRequester($materialRequest, false);
 
         return response()->json([
             'success' => true,
@@ -1109,150 +1092,39 @@ class ProductionController extends Controller
         ]);
     }
 
+    private function tellMaterialRequester(ProductionMaterialRequest $request, bool $approved): void
+    {
+        app(ProductionFlow::class)->later(fn () => app(ProductionNotifier::class)->notifyRequester(
+            (int) $request->requested_by, $request->job,
+            'Material '.($request->material->name ?? '').' × '.(float) $request->quantity, $approved, $request->review_notes
+        ));
+    }
+
     public function approveStageMove(Request $request, ProductionStageApproval $approval)
     {
-        $this->checkManagerAccess();
-
-        if (! $approval->isPending()) {
-            return response()->json(['success' => false, 'message' => 'This request was already reviewed.'], 422);
-        }
-
-        $data = $request->validate([
-            'review_notes' => ['nullable', 'string', 'max:500'],
-        ]);
-
-        $job = ProductionJob::findOrFail($approval->job_id);
-
-        if ($job->current_stage !== $approval->from_stage) {
-            $approval->update([
-                'status'       => 'rejected',
-                'reviewed_by'  => auth()->id(),
-                'reviewed_at'  => now(),
-                'review_notes' => 'Auto-rejected: job is no longer in '.$approval->from_stage.'.',
-            ]);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Job has already moved from that section. Request closed.',
-            ], 422);
-        }
-
-        $payload = array_merge($approval->payload ?? [], [
-            'notes' => $approval->notes ?? ($approval->payload['notes'] ?? null),
-        ]);
-
-        $result = $this->executeStageAdvance($job, $payload, auth()->id());
-
-        $approval->update([
-            'status'       => 'approved',
-            'reviewed_by'  => auth()->id(),
-            'reviewed_at'  => now(),
-            'review_notes' => $data['review_notes'] ?? null,
-        ]);
-
-        return response()->json(array_merge($result, [
-            'message' => 'Approved — job moved to '.($result['stage_label'] ?? 'next section').'.',
-        ]));
+        return $this->reviewRequest($request, $approval, 'approve');
     }
 
     public function rejectStageMove(Request $request, ProductionStageApproval $approval)
     {
-        $this->checkManagerAccess();
+        return $this->reviewRequest($request, $approval, 'reject');
+    }
 
+    private function reviewRequest(Request $request, ProductionStageApproval $approval, string $action)
+    {
+        $this->checkManagerAccess();
         if (! $approval->isPending()) {
             return response()->json(['success' => false, 'message' => 'This request was already reviewed.'], 422);
         }
+        $data = $request->validate(['review_notes' => ['nullable', 'string', 'max:500']]);
 
-        $data = $request->validate([
-            'review_notes' => ['nullable', 'string', 'max:500'],
-        ]);
-
-        $approval->update([
-            'status'       => 'rejected',
-            'reviewed_by'  => auth()->id(),
-            'reviewed_at'  => now(),
-            'review_notes' => $data['review_notes'] ?? 'Rejected by Production Manager.',
-        ]);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Request rejected. Job stays in the current section.',
-        ]);
-    }
-
-    /**
-     * Apply a stage advance (used by managers approving, or managers moving directly).
-     */
-    private function executeStageAdvance(ProductionJob $job, array $data, int $movedBy): array
-    {
-        $fromStage = $job->current_stage;
-        $nextStage = ProductionJob::nextStage($fromStage);
-        if (! $nextStage) {
-            return ['success' => false, 'message' => 'Already at final stage.'];
-        }
-
-        $openStage = ProductionJobStage::where('job_id', $job->id)
-            ->where('stage', $fromStage)
-            ->whereNull('completed_at')
-            ->latest('started_at')
-            ->first();
-
-        if ($openStage) {
-            $openStage->update([
-                'completed_at'     => now(),
-                'stage_rate'       => $data['stage_rate'] ?? null,
-                'stage_rate_notes' => $data['stage_rate_notes'] ?? null,
-            ]);
-        }
-
-        if ($fromStage === 'quality' && ! empty($data['quality_rating'])) {
-            $productionStage = ProductionJobStage::where('job_id', $job->id)
-                ->where('stage', 'production')
-                ->latest('started_at')
-                ->first();
-            if ($productionStage) {
-                $productionStage->update([
-                    'quality_rating'  => $data['quality_rating'],
-                    'quality_comment' => $data['quality_comment'] ?? null,
-                ]);
-            }
-        }
-
-        $job->update(['current_stage' => $nextStage]);
-
-        ProductionJobStage::create([
-            'job_id'     => $job->id,
-            'stage'      => $nextStage,
-            'notes'      => $data['notes'] ?? null,
-            'moved_by'   => $movedBy,
-            'started_at' => now(),
-        ]);
-
-        $stageLabel = ProductionJob::allStages()[$nextStage];
-
-        if ($nextStage !== 'completed') {
-            app(ProductionNotifier::class)->notifyStageTeam($nextStage, $job->fresh());
-        }
-
-        return [
-            'success'     => true,
-            'pending'     => false,
-            'next_stage'  => $nextStage,
-            'stage_label' => $stageLabel,
-            'stage_color' => ProductionJob::stageColor($nextStage),
-            'redirect'    => route('production.show', $job),
-        ];
+        return $this->work($approval->job, fn (ProductionFlow $flow) => $flow->{$action}($approval, $data['review_notes'] ?? null, auth()->id()));
     }
 
     // ── Task Start / End ──────────────────────────────────────────────────────
 
     public function taskStart(Request $request, ProductionJob $job)
     {
-        $this->checkAccess();
-        if (! $this->canAccessJob($job)) {
-            return response()->json(['success' => false, 'message' => 'Not assigned to this stage.'], 403);
-        }
-
         $data = $request->validate([
             'ratings'                  => ['nullable', 'array'],
             'ratings.*.rated_user_id'  => ['required_with:ratings', 'integer', 'exists:users,id'],
@@ -1260,97 +1132,76 @@ class ProductionController extends Controller
             'ratings.*.comment'        => ['nullable', 'string', 'max:500'],
         ]);
 
-        $stage = ProductionJobStage::where('job_id', $job->id)
-            ->where('stage', $job->current_stage)
-            ->whereNull('completed_at')
-            ->latest('started_at')
-            ->first();
+        return $this->work($job, function (ProductionFlow $flow) use ($job, $data) {
+            $flow->startWork($job, auth()->id());
+            $rated = $this->saveRatings($flow, $job, $data['ratings'] ?? []);
 
-        if (! $stage) {
-            return response()->json(['success' => false, 'message' => 'Stage record not found.'], 404);
+            return ['success' => true, 'rated' => $rated, 'message' => $rated ? 'Ratings saved. Timer started.' : 'Timer started.'];
+        });
+    }
+
+    /** Ratings for the work received from the section before. Only the people who worked on this job. */
+    private function saveRatings(ProductionFlow $flow, ProductionJob $job, array $ratings): bool
+    {
+        $before = $job->earlierStages();
+        $prevStage = end($before);
+        if (! $prevStage || ! $ratings) {
+            return false;
         }
-        if ($stage->task_started_at) {
-            return response()->json(['success' => false, 'message' => 'Task already started.']);
-        }
-
-        $stage->update(['task_started_at' => now()]);
-
-        // Per-employee ratings for the work received from the previous section.
-        $prevStage  = ProductionJob::prevStage($job->current_stage);
-        $ratedCount = 0;
-
-        if ($prevStage && ! empty($data['ratings'])) {
-            // Only accept ratings for employees actually assigned to the previous stage.
-            $validUserIds = ProductionStageEmployee::where('stage', $prevStage)
-                ->pluck('user_id')->all();
-
-            foreach ($data['ratings'] as $entry) {
-                if (! in_array((int) $entry['rated_user_id'], $validUserIds, true)) {
-                    continue;
-                }
-
-                ProductionEmployeeRating::updateOrCreate(
-                    [
-                        'job_id'        => $job->id,
-                        'rated_stage'   => $prevStage,
-                        'rated_user_id' => (int) $entry['rated_user_id'],
-                    ],
-                    [
-                        'rater_stage' => $job->current_stage,
-                        'rated_by'    => auth()->id(),
-                        'rating'      => (int) $entry['rating'],
-                        'comment'     => $entry['comment'] ?? null,
-                    ]
-                );
-                $ratedCount++;
+        $workers = $flow->workers($job, $prevStage)->pluck('id')->map(fn ($id) => (int) $id)->reject(fn ($id) => $id === (int) auth()->id())->all();
+        $saved = false;
+        foreach ($ratings as $entry) {
+            if (! in_array((int) $entry['rated_user_id'], $workers, true)) {
+                continue;
             }
+            ProductionEmployeeRating::updateOrCreate(
+                ['job_id' => $job->id, 'rated_stage' => $prevStage, 'rated_user_id' => (int) $entry['rated_user_id'], 'is_final' => 0],
+                [
+                    'rater_stage' => $job->current_stage,
+                    'rated_by'    => auth()->id(),
+                    'rating'      => (int) $entry['rating'],
+                    'comment'     => $entry['comment'] ?? null,
+                ]
+            );
+            $saved = true;
         }
 
-        return response()->json([
-            'success'    => true,
-            'started_at' => now()->format('d M Y, h:i A'),
-            'rated'      => $ratedCount > 0,
-        ]);
+        return $saved;
+    }
+
+    /** True while somebody who did the work before has no stars from this section. Asked at the latest when the section ends its work. */
+    private function ratingOwed(ProductionFlow $flow, ProductionJob $job): bool
+    {
+        $before = $job->earlierStages();
+        $prevStage = end($before);
+        if (! $prevStage || $this->hasFullProductionAccess()) {
+            return false;
+        }
+        $rated = ProductionEmployeeRating::where('job_id', $job->id)->where('rated_stage', $prevStage)->where('is_final', 0)->pluck('rated_user_id')->all();
+
+        return $flow->workers($job, $prevStage)->filter(fn ($user) => (int) $user->id !== (int) auth()->id() && ! in_array($user->id, $rated))->isNotEmpty();
     }
 
     public function taskEnd(Request $request, ProductionJob $job)
     {
-        $this->checkAccess();
-        if (! $this->canAccessJob($job)) {
-            return response()->json(['success' => false, 'message' => 'Not assigned to this stage.'], 403);
-        }
-
-        $stage = ProductionJobStage::where('job_id', $job->id)
-            ->where('stage', $job->current_stage)
-            ->whereNull('completed_at')
-            ->latest('started_at')
-            ->first();
-
-        if (! $stage) {
-            return response()->json(['success' => false, 'message' => 'Stage record not found.'], 404);
-        }
-        if (! $stage->task_started_at) {
-            return response()->json(['success' => false, 'message' => 'Start the task first.']);
-        }
-        if ($stage->task_ended_at) {
-            return response()->json(['success' => false, 'message' => 'Task already ended.']);
-        }
-
-        $stage->update(['task_ended_at' => now()]);
-
-        $mins = (int) $stage->task_started_at->diffInMinutes(now());
-        $dur  = $mins >= 60
-            ? floor($mins / 60) . 'h ' . ($mins % 60) . 'm'
-            : $mins . 'm';
-
-        return response()->json([
-            'success'  => true,
-            'ended_at' => now()->format('d M Y, h:i A'),
-            'duration' => $dur,
+        $data = $request->validate([
+            'ratings'                  => ['nullable', 'array'],
+            'ratings.*.rated_user_id'  => ['required_with:ratings', 'integer', 'exists:users,id'],
+            'ratings.*.rating'         => ['required_with:ratings', 'integer', 'min:1', 'max:5'],
+            'ratings.*.comment'        => ['nullable', 'string', 'max:500'],
         ]);
-    }
 
-    // ── Materials ─────────────────────────────────────────────────────────────
+        return $this->work($job, function (ProductionFlow $flow) use ($job, $data) {
+            $this->saveRatings($flow, $job, $data['ratings'] ?? []);
+            if ($this->ratingOwed($flow, $job)) {
+                return ['success' => false, 'rate_first' => true, 'message' => 'Give stars to everybody who did the work before you. Then the work can be ended.'];
+            }
+            $duration = ProductionJobStage::duration($flow->endWork($job)->task_duration);
+            $moveNow = $job->laterStages() && ! $flow->pendingRequest($job);
+
+            return ['success' => true, 'move_now' => $moveNow, 'duration' => $duration, 'message' => 'Task ended. Working time '.$duration.'.'];
+        });
+    }
 
     public function searchJobMaterials(Request $request, ProductionJob $job)
     {
@@ -1419,7 +1270,7 @@ class ProductionController extends Controller
         // Production Manager can issue immediately; Workshop team must request approval.
         if ($this->isProductionManager()) {
             try {
-                $usage = $this->issueMaterialToJob($job, (int) $data['material_id'], $qty, 'production');
+                $usage = $this->issueMaterialToJob($job, (int) $data['material_id'], $qty, $job->current_stage);
             } catch (\RuntimeException $e) {
                 return response()->json(['success' => false, 'message' => $e->getMessage()]);
             }
@@ -1457,10 +1308,15 @@ class ProductionController extends Controller
             'job_id' => $job->id,
             'material_id' => (int) $data['material_id'],
             'quantity' => $qty,
+            'stage' => $job->current_stage,
             'status' => 'pending',
             'requested_by' => auth()->id(),
             'notes' => $data['notes'] ?? null,
         ]);
+        $text = 'Material needed: '.$material->name.' × '.$qty.' '.($material->unit?->abbreviation ?? '');
+        app(ProductionFlow::class)->later(fn () => app(ProductionNotifier::class)->notifyManagers(
+            '📦 *Material request*', $job, $text, auth()->id(), route('production.manager', ['tab' => 'materials'])
+        ));
 
         return response()->json([
             'success' => true,
@@ -1483,7 +1339,7 @@ class ProductionController extends Controller
             abort(404);
         }
 
-        if (! $this->canIssueMaterials($job)) {
+        if (! $this->isProductionManager() || $job->current_stage === 'completed') {
             return response()->json(['success' => false, 'message' => 'You cannot remove materials for this job.'], 403);
         }
 
@@ -1563,8 +1419,8 @@ class ProductionController extends Controller
     public function downloadFile(ProductionJobFile $file)
     {
         $this->checkAccess();
-        if (! $this->canAccessJob($file->job)) {
-            abort(403, 'You are not assigned to this production section.');
+        if (! $this->canViewJob($file->job)) {
+            abort(403, 'This job does not go through your section.');
         }
 
         return \App\Support\UploadStorage::appDownload($file->file_path, $file->original_name);
@@ -1632,9 +1488,12 @@ class ProductionController extends Controller
 
         $assignment->load('user');
 
-        $notifier    = app(ProductionNotifier::class);
-        $credentials = $notifier->issueLoginCredentials($user, (int) $businessId);
-        $waResult    = $notifier->notifyTeamMemberCredentials($assignment, $data['stage'], $credentials, $whatsapp);
+        // A login is made only for somebody who has none. Others keep their own password.
+        $notifier = app(ProductionNotifier::class);
+        $newLogin = empty($user->username) || empty($user->password) || ! $user->allow_login;
+        $waResult = $newLogin
+            ? $notifier->notifyTeamMemberCredentials($assignment, $data['stage'], $notifier->issueLoginCredentials($user, (int) $businessId), $whatsapp)
+            : $notifier->notifyTeamMemberAdded($assignment, $data['stage'], $whatsapp);
 
         return response()->json([
             'success' => true,
@@ -1647,19 +1506,39 @@ class ProductionController extends Controller
                 'is_head'          => (bool) $assignment->is_head,
                 'initials'         => $this->userInitials($assignment->user),
             ],
+            'new_login'        => $newLogin,
             'whatsapp_sent'    => ! empty($waResult['success']),
             'whatsapp_message' => $waResult['message'] ?? null,
         ]);
     }
 
-    public function removeTeamMember(ProductionStageEmployee $assignment)
+    /** Takes somebody out of a section. With open jobs it first asks who gets them. */
+    public function removeTeamMember(Request $request, ProductionStageEmployee $assignment)
     {
         $this->checkAccess();
         $this->checkTeamAdmin();
+        $data = $request->validate(['confirmed' => ['nullable', 'boolean'], 'to' => ['nullable', 'integer']]);
+        $flow = app(ProductionFlow::class);
 
-        $assignment->delete();
+        $jobs = $flow->jobsOfMember($assignment);
+        if ($jobs->isNotEmpty() && empty($data['confirmed'])) {
+            return response()->json([
+                'success' => false,
+                'confirm' => true,
+                'jobs' => $jobs->map(fn ($job) => $job->job_number.' '.$job->title)->values(),
+                'team' => ProductionStageEmployee::with('user')->where('stage', $assignment->stage)->where('user_id', '!=', $assignment->user_id)->get()
+                    ->map(fn ($row) => ['id' => $row->user_id, 'name' => ProductionJobAssignment::userDisplayName($row->user)])->values(),
+            ]);
+        }
+        try {
+            $message = $flow->leaveTeam($assignment, isset($data['to']) ? (int) $data['to'] : null, (int) auth()->id());
+        } catch (\PDOException $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()]);
+        }
 
-        return response()->json(['success' => true]);
+        return response()->json(['success' => true, 'message' => $message]);
     }
 
     public function setTeamHead(Request $request)
@@ -2040,7 +1919,9 @@ class ProductionController extends Controller
             'started_at' => now(),
         ]);
 
-        app(ProductionNotifier::class)->notifyStageTeam('design', $job);
+        $flow = app(ProductionFlow::class);
+        $flow->autoLinkJob($job, (int) session('user.business_id'));
+        $flow->later(fn () => app(ProductionNotifier::class)->notifyStageTeam('design', $job->fresh()));
 
         return $job;
     }
