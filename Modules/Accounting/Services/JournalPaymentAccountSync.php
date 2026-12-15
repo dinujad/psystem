@@ -13,9 +13,10 @@ class JournalPaymentAccountSync
 {
     /**
      * Journal transaction types whose bank/cash lines also move Payment Account balances.
-     * Loan types are posted by LoanService through JournalPoster.
+     * Loan, cheque and staff advance types are posted by LoanService / ChequePoster / CashbookPoster through JournalPoster.
      */
-    public const SYNCABLE_TYPES = ['manual_entry', 'transfer_entry', 'loan_disbursement', 'loan_repayment'];
+    public const SYNCABLE_TYPES = ['manual_entry', 'transfer_entry', 'loan_disbursement', 'loan_repayment',
+        'cheque_payment', 'cheque_bank_charge', 'staff_advance', 'cash_difference'];
 
     /**
      * Sync a single journal line to Payment Accounts when the COA matches a payment account.

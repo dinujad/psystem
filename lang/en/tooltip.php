@@ -11,9 +11,9 @@ return [
     |
     */
 
-    'product_stock_alert' => "Products with low stock.<br/><small class='text-muted'>Based on product alert quantity set in add product screen.<br> Purchase this products before stock ends.</small>",
+    'product_stock_alert' => "Products with low stock.<br/><small class='text-muted'>Products and raw materials at or below their alert quantity. <br/> If no alert quantity is set, they show when stock runs out.</small>",
 
-    'payment_dues' => "Pending payment for purchases. <br/><small class='text-muted'>Based on supplier's pay term. <br/> Showing payments to be paid in 7 days or less.</small>",
+    'payment_dues' => "Pending payment for purchases. <br/><small class='text-muted'>Showing overdue purchases and those due in 7 days or less. <br/> A purchase without a pay term is due from its purchase date.</small>",
 
     'input_tax' => 'Total tax collected for sales within the selected time period.',
 

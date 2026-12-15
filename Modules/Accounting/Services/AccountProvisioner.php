@@ -2,6 +2,7 @@
 
 namespace Modules\Accounting\Services;
 
+use App\Account;
 use Modules\Accounting\Entities\AccountDetailType;
 use Modules\Accounting\Entities\AccountSubtype;
 use Modules\Accounting\Entities\ChartOfAccount;
@@ -17,6 +18,7 @@ class AccountProvisioner
 {
     public const ACCOUNTS_RECEIVABLE = 'Accounts Receivable';
     public const ACCOUNTS_PAYABLE = 'Accounts Payable';
+    public const CHEQUES_PAYABLE = 'Cheques Payable';
     public const CASH_ON_HAND = 'Cash on Hand';
     public const OPENING_BALANCE_EQUITY = 'Opening Balance Equity';
     public const SUSPENSE = 'Suspense (needs review)';
@@ -26,6 +28,7 @@ class AccountProvisioner
     private const SYSTEM_ACCOUNTS = [
         self::ACCOUNTS_RECEIVABLE => ['asset', 'Accounts Receivable(A/R)', 'Accounts Receivable(A/R)', 'Money customers owe for sales. Posted automatically from sales and customer payments.'],
         self::ACCOUNTS_PAYABLE => ['liability', 'Accounts Payable (A/P)', 'Accounts Payable (A/P)', 'Money owed to suppliers. Posted automatically from purchases, expenses and their payments.'],
+        self::CHEQUES_PAYABLE => ['liability', 'Current Liabilities', 'Other current liabilities', 'Cheques given to others that the bank has not paid yet. Posted automatically from Purchase cheques.'],
         self::CASH_ON_HAND => ['asset', 'Cash and Cash Equivalents (CCE)', 'Cash on hand', 'Used for payments whose payment account is not linked to a chart account.'],
         self::OPENING_BALANCE_EQUITY => ['equity', "Owner's Equity", 'Opening balance equity', 'Offset for balances that existed before they were entered in the system.'],
         self::SUSPENSE => ['liability', 'Current Liabilities', 'Other current liabilities', 'Holds the difference of old one-sided journal entries. Review each line and move it to the right account.'],
@@ -57,6 +60,38 @@ class AccountProvisioner
         [$type, $subtype, $detail, $notes] = self::SYSTEM_ACCOUNTS[$name];
 
         return $this->cache[$key] = $this->findOrCreate($businessId, $currencyId, $name, $type, $subtype, $detail, null, $notes);
+    }
+
+    /**
+     * Chart account for a payment account (bank / cash). Uses the linked account, then one
+     * with the same name, and otherwise creates a linked one so the bank always moves.
+     */
+    public function forPaymentAccount(int $businessId, int $currencyId, ?int $paymentAccountId): ChartOfAccount
+    {
+        $account = $paymentAccountId
+            ? Account::where('business_id', $businessId)->where('id', $paymentAccountId)->first()
+            : null;
+        if (! $account) {
+            return $this->system($businessId, $currencyId, self::CASH_ON_HAND);
+        }
+
+        $linked = ChartOfAccount::where('business_id', $businessId)
+            ->where('account_type', 'asset')
+            ->where('payment_account_id', $account->id)
+            ->orderByDesc('active')
+            ->first();
+        if ($linked) {
+            return $linked;
+        }
+
+        $chart = $this->findOrCreate($businessId, $currencyId, $account->name, 'asset',
+            'Cash and Cash Equivalents (CCE)', 'Bank', null, 'Linked to the payment account with the same name.');
+        if (empty($chart->payment_account_id)) {
+            $chart->payment_account_id = $account->id;
+            $chart->save();
+        }
+
+        return $chart;
     }
 
     public function findOrCreate(int $businessId, int $currencyId, string $name, string $type,

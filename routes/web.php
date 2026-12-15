@@ -678,6 +678,12 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::post('/purchases/{purchase}/payments', [\App\Http\Controllers\InventoryPurchaseController::class, 'storePayment'])->name('purchases.payments.store');
         Route::post('/purchases/{purchase}/payments/{payment}/mark-cheque-paid', [\App\Http\Controllers\InventoryPurchaseController::class, 'markChequePaid'])->name('purchases.payments.mark_cheque_paid');
         Route::post('/purchases/{purchase}/payments/{payment}/reopen-cheque', [\App\Http\Controllers\InventoryPurchaseController::class, 'reopenCheque'])->name('purchases.payments.reopen_cheque');
+        Route::post('/purchases/{purchase}/payments/{payment}/return-cheque', [\App\Http\Controllers\InventoryPurchaseController::class, 'returnCheque'])->name('purchases.payments.return_cheque');
+
+        // Cheques not tied to a purchase (listed on /purchases/due-cheques)
+        Route::post('/cheques', [\App\Http\Controllers\IssuedChequeController::class, 'store'])->name('cheques.store');
+        Route::post('/cheques/{id}/paid', [\App\Http\Controllers\IssuedChequeController::class, 'markPaid'])->whereNumber('id')->name('cheques.paid');
+        Route::post('/cheques/{id}/returned', [\App\Http\Controllers\IssuedChequeController::class, 'returned'])->whereNumber('id')->name('cheques.returned');
         Route::post('/purchases/{purchase}/receive', [\App\Http\Controllers\InventoryPurchaseController::class, 'markReceived'])->name('purchases.receive');
     });
 

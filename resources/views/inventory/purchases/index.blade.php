@@ -84,6 +84,19 @@ body #scrollable-container .rmp-page select option {
                 </select>
             </div>
         </div>
+        @if(! empty($accountFilter))
+            <div class="col-md-3">
+                <div class="form-group">
+                    <label for="rmp_paid_from">Paid from</label>
+                    <select id="rmp_paid_from" class="form-control">
+                        <option value="">All</option>
+                        @foreach($accountFilter as $id => $name)
+                            <option value="{{ $id }}">{{ $name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            </div>
+        @endif
         <div class="col-md-3">
             <div class="form-group">
                 <label for="rmp_date_range">Date range</label>
@@ -108,6 +121,8 @@ body #scrollable-container .rmp-page select option {
                         <th>Total</th>
                         <th>Paid</th>
                         <th>Due</th>
+                        <th>Payment method</th>
+                        <th>Paid from</th>
                         <th>Action</th>
                     </tr>
                 </thead>
@@ -117,7 +132,7 @@ body #scrollable-container .rmp-page select option {
 </div>
 
 <div class="rmp-modal-ov" id="rmpPayModal">
-    <div class="rmp-modal">
+    <div class="rmp-modal paid-from-root" style="max-height:92vh;overflow-y:auto;">
         <h3>Add payment</h3>
         <p id="rmpPayRef" style="font-size:13px;color:#6b7280;"></p>
         <div class="rmp-field">
@@ -139,13 +154,14 @@ body #scrollable-container .rmp-page select option {
             </select>
         </div>
         <div class="rmp-field" id="rmpPayAccount">
-            <label>Payment from account</label>
-            <select id="rmpPayAccountId">
+            <label>Paid from (bank / cash account)</label>
+            <select id="rmpPayAccountId" name="account_id">
                 @foreach($accounts ?? [] as $id => $name)
                     <option value="{{ $id }}">{{ $name }}</option>
                 @endforeach
             </select>
         </div>
+        @include('expense._paid_from', ['method_field' => '#rmpPayMethod', 'amount_field' => '#rmpPayAmount', 'defaults' => $payDefaults, 'cheque_later' => true, 'set_default' => true])
         <div id="rmpPayCheque" style="display:none;">
             <div class="rmp-field">
                 <label>Cheque number</label>
@@ -226,6 +242,7 @@ $(document).ready(function () {
                 d.supplier_id = $('#rmp_supplier').val();
                 d.status = $('#rmp_status').val();
                 d.payment_status = $('#rmp_pay_status').val();
+                d.paid_from = $('#rmp_paid_from').val();
                 // Only filter by date after the user explicitly applies a range.
                 var range = $.trim($('#rmp_date_range').val() || '');
                 var picker = $('#rmp_date_range').data('daterangepicker');
@@ -245,12 +262,14 @@ $(document).ready(function () {
             { data: 'total_amount', name: 'inventory_purchases.total_amount' },
             { data: 'paid', name: 'amount_paid', orderable: false, searchable: false },
             { data: 'due', name: 'due', orderable: false, searchable: false },
+            { data: 'payment_method', name: 'payment_method', orderable: false, searchable: false },
+            { data: 'paid_from', name: 'paid_from', orderable: false, searchable: false },
             { data: 'action', name: 'action', orderable: false, searchable: false }
         ],
         order: [[0, 'desc']]
     });
 
-    $('#rmp_supplier, #rmp_status, #rmp_pay_status').on('change', function () {
+    $('#rmp_supplier, #rmp_status, #rmp_pay_status, #rmp_paid_from').on('change', function () {
         rmpTable.ajax.reload();
     });
 });
@@ -262,6 +281,7 @@ $(document).on('click', '.rmp-add-pay', function (e) {
     $('#rmpPayAmount').val($(this).data('due'));
     $('#rmpPayErr').text('');
     $('#rmpPayModal').addClass('show');
+    $('#rmpPayMethod').trigger('change');
 });
 
 $('#rmpPayMethod').on('change', function () {
@@ -322,13 +342,13 @@ $(document).on('click', '.rmp-view-pay', function (e) {
         if (!data.payments.length) {
             html += '<p>No payment recorded yet.</p>';
         } else {
-            html += '<table class="table table-bordered"><thead><tr><th>Date</th><th>Method</th><th>Details</th><th>Amount</th><th>Note</th></tr></thead><tbody>';
+            html += '<table class="table table-bordered"><thead><tr><th>Date</th><th>Method</th><th>Paid from</th><th>Details</th><th>Amount</th><th>Note</th></tr></thead><tbody>';
             data.payments.forEach(function (p) {
                 var details = '';
                 if (p.cheque_number) { details += 'Cheque ' + p.cheque_number + (p.cheque_date ? ' · ' + p.cheque_date : ''); }
                 if (p.reference_no) { details += (details ? '<br>' : '') + 'Ref ' + p.reference_no; }
                 if (p.attachment) { details += (details ? '<br>' : '') + '<a href="' + p.attachment + '" target="_blank">Open slip</a>'; }
-                html += '<tr><td>' + p.paid_on + '</td><td>' + p.method + '</td><td>' + (details || '—') + '</td><td>Rs. ' + p.amount + '</td><td>' + (p.note || '') + '</td></tr>';
+                html += '<tr><td>' + p.paid_on + '</td><td>' + p.method + '</td><td>' + $('<span>').text(p.paid_from || '—').html() + '</td><td>' + (details || '—') + '</td><td>Rs. ' + p.amount + '</td><td>' + (p.note || '') + '</td></tr>';
             });
             html += '</tbody></table>';
         }

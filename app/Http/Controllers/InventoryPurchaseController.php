@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\BusinessLocation;
 use App\Contact;
 use App\InventoryCategory;
 use App\InventoryMaterial;
@@ -9,7 +10,9 @@ use App\InventoryPurchase;
 use App\InventoryPurchaseLine;
 use App\InventoryPurchasePayment;
 use App\InventoryUnit;
+use App\Services\PaidFrom;
 use App\TaxRate;
+use App\Utils\ChequeRegister;
 use App\Utils\ModuleUtil;
 use App\Utils\RawMaterialAccounting;
 use Carbon\Carbon;
@@ -18,6 +21,10 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Modules\Accounting\Entities\ChartOfAccount;
+use Modules\Accounting\Services\AccountProvisioner;
+use Modules\Accounting\Services\Cheques\ChequePoster;
+use Modules\Accounting\Services\LedgerService;
 use Yajra\DataTables\Facades\DataTables;
 
 class InventoryPurchaseController extends Controller
@@ -68,7 +75,11 @@ class InventoryPurchaseController extends Controller
         }
 
         if (request()->ajax()) {
-            $paidSql = '(SELECT COALESCE(SUM(amount),0) FROM inventory_purchase_payments WHERE inventory_purchase_id = inventory_purchases.id)';
+            $this->ensurePaymentDetailColumns();
+            // Same rules as InventoryPurchase::amountPaid() / amountPendingCheques().
+            $sumSql = 'SELECT COALESCE(SUM(amount),0) FROM inventory_purchase_payments WHERE inventory_purchase_id = inventory_purchases.id';
+            $paidSql = '('.$sumSql." AND (method != 'cheque' OR cheque_cleared_at IS NOT NULL))";
+            $pendingSql = '('.$sumSql." AND method = 'cheque' AND cheque_cleared_at IS NULL AND cheque_cancelled_at IS NULL)";
             $materialsSql = "(SELECT GROUP_CONCAT(im.name ORDER BY im.name SEPARATOR ', ') FROM inventory_purchase_lines ipl INNER JOIN inventory_materials im ON im.id = ipl.material_id WHERE ipl.inventory_purchase_id = inventory_purchases.id)";
 
             $purchases = InventoryPurchase::query()
@@ -83,8 +94,22 @@ class InventoryPurchaseController extends Controller
                     'inventory_purchases.total_amount',
                     DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '—') as supplier_name"),
                     DB::raw($paidSql.' as amount_paid'),
+                    DB::raw($pendingSql.' as amount_pending'),
                     DB::raw($materialsSql.' as material_names'),
-                ]);
+                ])
+                ->with(['payments' => function ($query) {
+                    // A returned cheque paid nothing.
+                    $query->whereNull('cheque_cancelled_at');
+                }]);
+
+            $paidFrom = app(PaidFrom::class);
+            $account = request()->input('paid_from');
+            if (! empty($account)) {
+                $purchases->whereHas('payments', function ($query) use ($account) {
+                    $query->where('method', '!=', 'advance')->whereNull('cheque_cancelled_at');
+                    $account === 'not_set' ? $query->whereNull('account_id') : $query->where('account_id', $account);
+                });
+            }
 
             if (! empty(request()->supplier_id)) {
                 $purchases->where('inventory_purchases.contact_id', request()->supplier_id);
@@ -136,13 +161,21 @@ class InventoryPurchaseController extends Controller
                 ->addColumn('paid', function ($row) {
                     return 'Rs. '.number_format((float) $row->amount_paid, 2);
                 })
+                ->addColumn('payment_method', function ($row) use ($paidFrom, $businessId) {
+                    return $paidFrom->methodLabel($this->forLabels($row->payments), (int) $businessId);
+                })
+                ->addColumn('paid_from', function ($row) use ($paidFrom, $businessId) {
+                    return $paidFrom->label($this->forLabels($row->payments), (int) $businessId);
+                })
+                ->removeColumn('payments')
                 ->addColumn('due', function ($row) {
                     $due = max(0, (float) $row->total_amount - (float) $row->amount_paid);
 
                     return 'Rs. '.number_format($due, 2);
                 })
                 ->addColumn('action', function ($row) {
-                    $due = max(0, (float) $row->total_amount - (float) $row->amount_paid);
+                    // Pending cheques already cover part of the bill, so they are not payable again.
+                    $due = max(0, (float) $row->total_amount - (float) $row->amount_paid - (float) $row->amount_pending);
                     $html = '<a href="'.route('inventory.purchases.show', $row->id).'">View</a>';
                     if ($this->canCreate()) {
                         $html .= ' · <a href="'.route('inventory.purchases.edit', $row->id).'">Edit</a>';
@@ -162,7 +195,10 @@ class InventoryPurchaseController extends Controller
 
         $accounts = app(ModuleUtil::class)->accountsDropdown($businessId, true);
 
-        return view('inventory.purchases.index', compact('suppliers', 'accounts'));
+        $accountFilter = app(PaidFrom::class)->filterOptions((int) $businessId);
+        $payDefaults = app(PaidFrom::class)->defaults((int) $businessId, $this->firstLocationId($businessId));
+
+        return view('inventory.purchases.index', compact('suppliers', 'accounts', 'accountFilter', 'payDefaults'));
     }
 
     public function create()
@@ -192,9 +228,10 @@ class InventoryPurchaseController extends Controller
         $supplierBalances = Contact::where('business_id', $businessId)
             ->whereIn('type', ['supplier', 'both'])
             ->pluck('balance', 'id');
+        $payDefaults = app(PaidFrom::class)->defaults((int) $businessId, $this->firstLocationId($businessId));
 
         return view('inventory.purchases.create', compact(
-            'suppliers', 'materials', 'materialsJson', 'categories', 'units', 'taxes', 'accounts', 'supplierBalances'
+            'payDefaults', 'suppliers', 'materials', 'materialsJson', 'categories', 'units', 'taxes', 'accounts', 'supplierBalances'
         ));
     }
 
@@ -284,6 +321,7 @@ class InventoryPurchaseController extends Controller
                 $data['reference_no'] ?? null,
                 $data['cheque_date'] ?? null
             );
+            $data['account_id'] = $this->paidFrom($businessId, $paymentMethod, $data['account_id'] ?? null);
             if ($paymentMethod === 'bank') {
                 $paymentFile = $this->storePaymentFile($request);
             }
@@ -429,7 +467,25 @@ class InventoryPurchaseController extends Controller
         $advanceBalance = (float) ($purchase->supplier?->balance ?? 0);
         $canEdit = $this->canCreate();
 
-        return view('inventory.purchases.show', compact('purchase', 'accounts', 'advanceBalance', 'canEdit'));
+        $location = BusinessLocation::where('business_id', $businessId)->orderBy('id')->first();
+        $otherDue = empty($purchase->contact_id) ? collect() : InventoryPurchase::where('business_id', $businessId)
+            ->where('contact_id', $purchase->contact_id)
+            ->where('id', '!=', $purchase->id)
+            ->whereIn('payment_status', ['due', 'partial'])
+            ->orderBy('purchase_date')
+            ->limit(20)
+            ->get();
+
+        // Names for the payment list, closed accounts too.
+        $paidFromNames = [];
+        foreach ($purchase->payments as $payment) {
+            $paidFromNames[$payment->id] = app(PaidFrom::class)->label($this->forLabels(collect([$payment])), (int) $businessId);
+        }
+        $payDefaults = app(PaidFrom::class)->defaults((int) $businessId, $location->id ?? null);
+
+        return view('inventory.purchases.show', compact(
+            'paidFromNames', 'payDefaults', 'purchase', 'accounts', 'advanceBalance', 'canEdit', 'location', 'otherDue'
+        ));
     }
 
     public function edit(InventoryPurchase $purchase)
@@ -550,10 +606,10 @@ class InventoryPurchaseController extends Controller
             }
             $total = round($totalBeforeTax + $taxAmount, 4);
 
-            $alreadyPaid = $purchase->amountPaid();
+            $alreadyPaid = $purchase->amountPaid() + $purchase->amountPendingCheques();
             if ($alreadyPaid > $total + 0.009) {
                 throw ValidationException::withMessages([
-                    'lines' => 'New total (Rs. '.number_format($total, 2).') is less than already paid (Rs. '.number_format($alreadyPaid, 2).'). Reduce payments first, or keep the total at least that high.',
+                    'lines' => 'New total (Rs. '.number_format($total, 2).') is less than already paid, including pending cheques (Rs. '.number_format($alreadyPaid, 2).'). Reduce payments first, or keep the total at least that high.',
                 ]);
             }
 
@@ -635,7 +691,8 @@ class InventoryPurchaseController extends Controller
             'payments' => $purchase->payments->map(function ($payment) {
                 return [
                     'paid_on' => $payment->paid_on ? $payment->paid_on->format('d M Y') : '',
-                    'method' => $payment->method,
+                    'method' => $payment->methodLabel(),
+                    'paid_from' => app(PaidFrom::class)->label($this->forLabels(collect([$payment])), (int) $purchase->business_id),
                     'cheque_number' => $payment->cheque_number,
                     'cheque_date' => $payment->cheque_date ? $payment->cheque_date->format('d M Y') : '',
                     'reference_no' => $payment->reference_no,
@@ -653,78 +710,47 @@ class InventoryPurchaseController extends Controller
         $this->ensurePaymentDetailColumns();
 
         $businessId = (int) request()->session()->get('user.business_id');
-        $today = now()->toDateString();
-        $filter = request()->get('filter', 'overdue'); // overdue | due_soon | upcoming | all
-        $hasCleared = Schema::hasColumn('inventory_purchase_payments', 'cheque_cleared_at');
-
-        $uncleared = InventoryPurchasePayment::query()
-            ->join('inventory_purchases', 'inventory_purchases.id', '=', 'inventory_purchase_payments.inventory_purchase_id')
-            ->leftJoin('contacts', 'contacts.id', '=', 'inventory_purchases.contact_id')
-            ->where('inventory_purchases.business_id', $businessId)
-            ->where('inventory_purchase_payments.method', 'cheque')
-            ->whereNotNull('inventory_purchase_payments.cheque_date');
-
-        if ($hasCleared) {
-            $uncleared->whereNull('inventory_purchase_payments.cheque_cleared_at');
+        $filter = request()->get('filter', 'overdue');
+        if ($filter === 'due') {
+            $filter = 'due_soon'; // old links
         }
-
-        $base = clone $uncleared;
-        if ($hasCleared && $filter === 'cleared') {
-            $base = InventoryPurchasePayment::query()
-                ->join('inventory_purchases', 'inventory_purchases.id', '=', 'inventory_purchase_payments.inventory_purchase_id')
-                ->leftJoin('contacts', 'contacts.id', '=', 'inventory_purchases.contact_id')
-                ->where('inventory_purchases.business_id', $businessId)
-                ->where('inventory_purchase_payments.method', 'cheque')
-                ->whereNotNull('inventory_purchase_payments.cheque_date')
-                ->whereNotNull('inventory_purchase_payments.cheque_cleared_at');
+        if (! in_array($filter, ['overdue', 'due_soon', 'upcoming', 'all', 'cleared', 'returned'], true)) {
+            $filter = 'overdue';
         }
+        $search = trim((string) request()->get('q', ''));
 
-        $query = (clone $base)
-            ->select([
-                'inventory_purchase_payments.id',
-                'inventory_purchase_payments.amount',
-                'inventory_purchase_payments.cheque_number',
-                'inventory_purchase_payments.cheque_date',
-                'inventory_purchase_payments.paid_on',
-                'inventory_purchase_payments.cheque_cleared_at',
-                'inventory_purchases.id as purchase_id',
-                'inventory_purchases.ref_no',
-                'inventory_purchases.purchase_date',
-                DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '—') as supplier_name"),
-            ])
-            ->orderBy('inventory_purchase_payments.cheque_date')
-            ->orderBy('inventory_purchase_payments.id');
-
-        if ($filter === 'overdue') {
-            $query->whereDate('inventory_purchase_payments.cheque_date', '<', $today);
-        } elseif ($filter === 'due_soon' || $filter === 'due') {
-            // Today + next 7 days (coming due)
-            $query->whereDate('inventory_purchase_payments.cheque_date', '>=', $today)
-                ->whereDate('inventory_purchase_payments.cheque_date', '<=', now()->addDays(7)->toDateString());
-        } elseif ($filter === 'upcoming') {
-            $query->whereDate('inventory_purchase_payments.cheque_date', '>', now()->addDays(7)->toDateString());
-        }
-
-        $cheques = $query->get();
-
-        $overdueCount = (clone $uncleared)->whereDate('inventory_purchase_payments.cheque_date', '<', $today)->count();
-        $dueSoonCount = (clone $uncleared)
-            ->whereDate('inventory_purchase_payments.cheque_date', '>=', $today)
-            ->whereDate('inventory_purchase_payments.cheque_date', '<=', now()->addDays(7)->toDateString())
-            ->count();
-        $dueCount = $overdueCount; // legacy alias for older views
-
+        $cheques = ChequeRegister::rows($businessId, $filter, $search);
+        $overdueCount = ChequeRegister::count($businessId, 'overdue');
+        $dueSoonCount = ChequeRegister::count($businessId, 'due_soon');
         $canClear = $this->canCreate();
+        $accounts = app(ModuleUtil::class)->accountsDropdown($businessId, false);
+
+        // "Add cheque" form
+        $canAdd = $canClear && Schema::hasTable('issued_cheques');
+        $suppliers = [];
+        $chargeAccounts = collect();
+        if ($canAdd) {
+            $suppliers = Contact::suppliersDropdown($businessId, false);
+            $chargeAccounts = ChartOfAccount::where('business_id', $businessId)
+                ->where('active', 1)
+                ->whereNotIn('id', app(LedgerService::class)->cashAccountIds($businessId))
+                ->where('name', '!=', AccountProvisioner::CHEQUES_PAYABLE)
+                ->orderByRaw("FIELD(account_type, 'expense','liability','asset','equity','income')")
+                ->orderBy('name')
+                ->get(['id', 'name', 'account_type'])
+                ->groupBy('account_type');
+        }
 
         return view('inventory.purchases.due_cheques', compact(
-            'cheques', 'filter', 'dueCount', 'overdueCount', 'dueSoonCount', 'today', 'canClear'
+            'cheques', 'filter', 'overdueCount', 'dueSoonCount', 'canClear', 'canAdd', 'search',
+            'accounts', 'suppliers', 'chargeAccounts'
         ));
     }
 
     /**
      * Manually mark a purchase cheque as paid/cleared.
      */
-    public function markChequePaid(InventoryPurchase $purchase, InventoryPurchasePayment $payment)
+    public function markChequePaid(Request $request, InventoryPurchase $purchase, InventoryPurchasePayment $payment)
     {
         $this->checkAccess();
         if (! $this->canCreate()) {
@@ -739,12 +765,37 @@ class InventoryPurchaseController extends Controller
         if ($payment->method !== 'cheque') {
             return back()->with($this->swalFlash('error', 'Cannot mark paid', 'Only cheque payments can be marked paid this way.'));
         }
+        if ($payment->isChequeCancelled()) {
+            return back()->with($this->swalFlash('error', 'Cannot mark paid', 'This cheque was returned. Reopen it first.'));
+        }
         if (! empty($payment->cheque_cleared_at)) {
             return back()->with($this->swalFlash('success', 'Already paid', 'Cheque already marked as paid.'));
         }
 
-        DB::transaction(function () use ($purchase, $payment) {
-            $payment->cheque_cleared_at = now();
+        $data = $request->validate([
+            'cleared_on' => ['nullable', 'date', 'before_or_equal:today'],
+            'account_id' => ['nullable', 'integer'],
+        ], [
+            'cleared_on.before_or_equal' => 'The paid date cannot be in the future.',
+        ]);
+        // Older cheques were saved without a bank account; the money could not leave any account.
+        if (empty($payment->account_id)) {
+            [$accountId, $error] = app(PaidFrom::class)->resolve(
+                (int) $purchase->business_id, $this->firstLocationId($purchase->business_id), 'cheque', $data['account_id'] ?? null
+            );
+            if ($error) {
+                return redirect()->route('inventory.purchases.show', $purchase)
+                    ->with($this->swalFlash('error', 'Choose the bank account', 'This cheque has no bank account. Choose the account next to Mark paid.'));
+            }
+            $payment->account_id = $accountId;
+        }
+        // Keep the time of day: exactly midnight means "closed by the system" (see wasAutoCleared).
+        $clearedAt = empty($data['cleared_on'])
+            ? now()
+            : Carbon::parse($data['cleared_on'])->setTime(12, 0);
+
+        DB::transaction(function () use ($purchase, $payment, $clearedAt) {
+            $payment->cheque_cleared_at = $clearedAt;
             $payment->save();
             $purchase->refreshPaymentStatus();
             RawMaterialAccounting::syncPayment($purchase->fresh(), $payment->fresh());
@@ -756,8 +807,10 @@ class InventoryPurchaseController extends Controller
     /**
      * Reopen a cheque that was marked paid/cleared by mistake (including cheques the
      * cheque-tracking migration auto-cleared retroactively), so it shows up as pending again.
+     * The cheque number and date are required because old cheques were saved without them,
+     * and a cheque without a date cannot be listed as overdue or due soon.
      */
-    public function reopenCheque(InventoryPurchase $purchase, InventoryPurchasePayment $payment)
+    public function reopenCheque(Request $request, InventoryPurchase $purchase, InventoryPurchasePayment $payment)
     {
         $this->checkAccess();
         if (! $this->canCreate()) {
@@ -772,18 +825,129 @@ class InventoryPurchaseController extends Controller
         if ($payment->method !== 'cheque') {
             return back()->with($this->swalFlash('error', 'Cannot reopen', 'Only cheque payments can be reopened.'));
         }
-        if (empty($payment->cheque_cleared_at)) {
+        if ($payment->isChequePending()) {
             return back()->with($this->swalFlash('success', 'Already pending', 'Cheque is already pending.'));
         }
 
-        DB::transaction(function () use ($purchase, $payment) {
-            $payment->cheque_cleared_at = null;
-            $payment->save();
-            $purchase->refreshPaymentStatus();
-            RawMaterialAccounting::syncPayment($purchase->fresh(), $payment->fresh());
+        $data = $request->validate([
+            'cheque_number' => ['required', 'string', 'max:60'],
+            'cheque_date' => ['required', 'date'],
+        ], [
+            'cheque_number.required' => 'Enter the cheque number.',
+            'cheque_date.required' => 'Enter the cheque date.',
+        ]);
+
+        DB::transaction(function () use ($purchase, $payment, $data) {
+            $this->setChequePending($purchase, $payment->id, $data['cheque_number'], $data['cheque_date']);
         });
 
-        return back()->with($this->swalFlash('success', 'Cheque reopened', 'Cheque marked as pending again and will now show under Due Cheques.'));
+        $chequeDay = Carbon::parse($data['cheque_date'])->startOfDay();
+        if ($chequeDay->lt(Carbon::today())) {
+            $where = 'Overdue cheques';
+        } elseif ($chequeDay->lte(Carbon::today()->addDays(7))) {
+            $where = 'Cheques due soon';
+        } else {
+            $where = 'the Later tab of Purchase cheques';
+        }
+
+        return back()->with($this->swalFlash('success', 'Cheque reopened', 'The cheque is pending again and is listed under '.$where.'. The purchase shows this amount as due until you mark the cheque paid.'));
+    }
+
+    /**
+     * The bank returned a purchase cheque, or it must be cancelled. Then either:
+     *  rebank  the supplier banks it again / gets a new cheque -> pending
+     *  pay     paid another way -> cheque cancelled, new payment recorded
+     *  owe     nothing paid yet -> cheque cancelled, purchase is due again
+     */
+    public function returnCheque(Request $request, InventoryPurchase $purchase, InventoryPurchasePayment $payment)
+    {
+        $this->checkAccess();
+        if (! $this->canCreate()) {
+            abort(403);
+        }
+        $this->assertPurchaseBusiness($purchase);
+        $this->ensurePaymentDetailColumns();
+
+        if ((int) $payment->inventory_purchase_id !== (int) $purchase->id || $payment->method !== 'cheque') {
+            abort(404);
+        }
+
+        $businessId = (int) $purchase->business_id;
+        $data = $request->validate(
+            IssuedChequeController::returnRules($businessId, ['rebank', 'pay', 'owe']),
+            IssuedChequeController::returnMessages()
+        );
+
+        DB::transaction(function () use ($purchase, $payment, $data, $businessId) {
+            // Locked, so a double click cannot record the replacement payment twice.
+            $cheque = InventoryPurchasePayment::lockForUpdate()->findOrFail($payment->id);
+            if ($cheque->isChequeCancelled()) {
+                throw ValidationException::withMessages(['outcome' => 'This cheque is already marked as returned.']);
+            }
+            $number = (string) $cheque->cheque_number;
+            $reason = $data['return_reason'] ?? null;
+
+            if ($data['outcome'] === 'rebank') {
+                $this->setChequePending($purchase, $cheque->id, $data['cheque_number'], $data['cheque_date']);
+            } else {
+                $cheque->cheque_cleared_at = null;
+                $cheque->cheque_cancelled_at = Carbon::parse($data['returned_on'])->setTime(12, 0);
+                $cheque->cheque_return_reason = $reason;
+                $cheque->save();
+                $purchase->refreshPaymentStatus();
+                // Takes it back out of the bank account and ledger if it had been marked paid.
+                RawMaterialAccounting::syncPayment($purchase->fresh(), $cheque->fresh());
+
+                if ($data['outcome'] === 'pay') {
+                    $this->recordPayment($purchase->fresh(), (float) $cheque->amount, $data['returned_on'], $data['pay_method'],
+                        'In place of returned cheque '.$number, [
+                            'account_id' => $data['pay_account_id'],
+                            'reference_no' => $data['pay_reference'] ?? null,
+                        ]);
+                }
+            }
+
+            $charge = round((float) ($data['bank_charge'] ?? 0), 2);
+            if ($charge > 0) {
+                app(ChequePoster::class)->postBankCharge($businessId, (int) $cheque->account_id, $charge, $data['returned_on'], $number);
+            }
+
+            activity()->performedOn($purchase)
+                ->withProperties(['cheque_number' => $number, 'amount' => $cheque->amount, 'outcome' => $data['outcome'],
+                    'reason' => $reason, 'bank_charge' => $charge])
+                ->log('Purchase cheque returned');
+        });
+
+        $messages = [
+            'rebank' => 'The cheque is pending again with the date you entered.',
+            'pay' => 'The cheque is cancelled and the new payment is recorded on this purchase.',
+            'owe' => 'The cheque is cancelled. The amount is due on the purchase again.',
+        ];
+
+        return back()->with($this->swalFlash('success', 'Cheque updated', $messages[$data['outcome']]));
+    }
+
+    /**
+     * Put a paid or cancelled cheque back to pending. Call inside a DB transaction.
+     */
+    private function setChequePending(InventoryPurchase $purchase, int $paymentId, string $number, string $date): void
+    {
+        $payment = InventoryPurchasePayment::lockForUpdate()->findOrFail($paymentId);
+        if ($payment->isChequeCancelled() && (float) $payment->amount > $purchase->amountAvailableToAllocate() + 0.009) {
+            throw ValidationException::withMessages([
+                'cheque_number' => 'This purchase has since been paid another way, so the cheque cannot be reopened.',
+            ]);
+        }
+
+        $payment->cheque_number = $number;
+        $payment->cheque_date = $date;
+        $payment->cheque_cleared_at = null;
+        $payment->cheque_cancelled_at = null;
+        $payment->cheque_return_reason = null;
+        $payment->save();
+        $purchase->refreshPaymentStatus();
+        // Pending: takes the payment back out of the bank account and ledger.
+        RawMaterialAccounting::syncPayment($purchase->fresh(), $payment->fresh());
     }
 
     public function storePayment(Request $request, InventoryPurchase $purchase)
@@ -834,6 +998,8 @@ class InventoryPurchaseController extends Controller
                 ]);
             }
         }
+
+        $data['account_id'] = $this->paidFrom($purchase->business_id, $data['method'], $data['account_id'] ?? null);
 
         $this->recordPayment($purchase, (float) $data['amount'], $data['paid_on'], $data['method'], $data['note'] ?? null, [
             'cheque_number' => $data['method'] === 'cheque' ? ($data['cheque_number'] ?? null) : null,
@@ -930,6 +1096,39 @@ class InventoryPurchaseController extends Controller
         }
     }
 
+    /** The bank / cash account a payment is debited from. Stops the save when none is chosen. */
+    private function paidFrom($businessId, string $method, $accountId): ?int
+    {
+        if ($method === 'advance') {
+            return null;
+        }
+
+        [$accountId, $error] = app(PaidFrom::class)->resolve((int) $businessId, $this->firstLocationId($businessId), $method, $accountId);
+        if ($error) {
+            throw ValidationException::withMessages(['account_id' => $error]);
+        }
+
+        return $accountId;
+    }
+
+    /** Raw material purchases belong to the first location. */
+    private function firstLocationId($businessId)
+    {
+        return BusinessLocation::where('business_id', $businessId)->orderBy('id')->value('id');
+    }
+
+    /** bank => bank_transfer, so that the method gets the same name as everywhere else. */
+    private function forLabels($payments)
+    {
+        return $payments->map(function ($payment) {
+            return (object) [
+                'method' => $payment->method === 'bank' ? 'bank_transfer' : $payment->method,
+                'account_id' => $payment->account_id,
+                'amount' => $payment->amount,
+            ];
+        });
+    }
+
     private function storePaymentFile(Request $request): ?string
     {
         if (! $request->hasFile('payment_attachment')) {
@@ -988,10 +1187,8 @@ class InventoryPurchaseController extends Controller
 
         $purchase->refreshPaymentStatus();
 
-        // Do not post cheque to accounts / mark paid in ledger until cleared.
-        if ($method !== 'cheque') {
-            RawMaterialAccounting::syncPayment($purchase->fresh(), $payment);
-        }
+        // Cheques are not posted to the accounts until they are marked paid (syncPayment skips them).
+        RawMaterialAccounting::syncPayment($purchase->fresh(), $payment);
     }
 
     /**
@@ -1025,6 +1222,16 @@ class InventoryPurchaseController extends Controller
                 ->update([
                     'cheque_cleared_at' => DB::raw('COALESCE(paid_on, created_at, NOW())'),
                 ]);
+        }
+        if (! Schema::hasColumn('inventory_purchase_payments', 'cheque_cancelled_at')) {
+            Schema::table('inventory_purchase_payments', function (Blueprint $table) {
+                $table->dateTime('cheque_cancelled_at')->nullable();
+            });
+        }
+        if (! Schema::hasColumn('inventory_purchase_payments', 'cheque_return_reason')) {
+            Schema::table('inventory_purchase_payments', function (Blueprint $table) {
+                $table->string('cheque_return_reason')->nullable();
+            });
         }
         if (! Schema::hasColumn('inventory_purchase_payments', 'reference_no')) {
             Schema::table('inventory_purchase_payments', function (Blueprint $table) {
@@ -1144,6 +1351,7 @@ class InventoryPurchaseController extends Controller
         if ($supplierId > 0) {
             $supplier = Contact::where('business_id', $businessId)->where('id', $supplierId)->firstOrFail();
             $advanceBalance = (float) ($supplier->balance ?? 0);
+            $paidFrom = app(PaidFrom::class);
             $purchases = InventoryPurchase::with('payments')
                 ->where('business_id', $businessId)
                 ->where('contact_id', $supplierId)
@@ -1157,12 +1365,15 @@ class InventoryPurchaseController extends Controller
                     $payments->push([
                         'date' => $payment->paid_on,
                         'ref' => $purchase->ref_no,
-                        'method' => $payment->method,
+                        'method' => $payment->methodLabel(),
+                        'paid_from' => $paidFrom->label($this->forLabels(collect([$payment])), $businessId),
                         'amount' => (float) $payment->amount,
                         'note' => $payment->note,
                         'purchase_id' => $purchase->id,
                     ]);
-                    $paymentTotal += (float) $payment->amount;
+                    if ($payment->isChequeCleared()) {
+                        $paymentTotal += (float) $payment->amount;
+                    }
                 }
             }
             $payments = $payments->sortBy('date')->values();

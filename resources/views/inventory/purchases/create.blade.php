@@ -167,14 +167,17 @@ body .rmp-modal textarea::placeholder {
                     </select>
                 </div>
                 <div class="rmp-field" id="rmpCreateCashAccount">
-                    <label>Payment from account</label>
+                    <label>Paid from (bank / cash account)</label>
                     <select name="account_id">
                         @foreach($accounts ?? [] as $id => $name)
                             <option value="{{ $id }}" @selected(old('account_id') == $id)>{{ $name }}</option>
                         @endforeach
                     </select>
-                    <small style="color:#6b7280;">Sampath / Petty Cash etc.</small>
+                    <small style="color:#6b7280;">The amount is taken out of this account automatically</small>
                 </div>
+            </div>
+            <div style="margin-top:12px;">
+                @include('expense._paid_from', ['method_field' => '#rmpCreateMethod', 'amount_field' => '#rmpAmountPaid', 'defaults' => $payDefaults, 'cheque_later' => true, 'set_default' => true])
             </div>
             <div id="rmpCreateCheque" style="margin-top:12px;display:none;">
                 <div class="rmp-grid">
@@ -205,6 +208,9 @@ body .rmp-modal textarea::placeholder {
                 <textarea name="notes" rows="2" placeholder="Optional">{{ old('notes') }}</textarea>
             </div>
             @error('amount_paid')
+                <p style="color:#b91c1c;font-weight:700;margin-top:8px;">{{ $message }}</p>
+            @enderror
+            @error('account_id')
                 <p style="color:#b91c1c;font-weight:700;margin-top:8px;">{{ $message }}</p>
             @enderror
             @error('cheque_number')

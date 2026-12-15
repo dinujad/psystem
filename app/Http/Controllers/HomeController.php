@@ -6,7 +6,7 @@ use App\BusinessLocation;
 use App\Charts\CommonChart;
 use App\Currency;
 use App\EmployeeWeeklyPlan;
-use App\InventoryPurchasePayment;
+use App\InventoryMaterial;
 use App\Media;
 use App\ProductionJob;
 use App\ProductionStageEmployee;
@@ -14,6 +14,7 @@ use App\Services\EmployeeTodoPerformance;
 use App\Transaction;
 use App\User;
 use App\Utils\BusinessUtil;
+use App\Utils\ChequeRegister;
 use App\Utils\ModuleUtil;
 use App\Utils\RestaurantUtil;
 use App\Utils\TransactionUtil;
@@ -108,19 +109,19 @@ class HomeController extends Controller
         $myWork = null;
         try {
             $myWork = app(\Modules\Essentials\Utils\EssentialsUtil::class)->myHomeAttendance((int) $user->id, (int) $business_id);
-            $myWork['require_location'] = (! $user->can('essentials.crud_all_attendance') && ! $is_admin) ? 1 : 0;
+            $myWork['require_location'] = 1;
             $myWork['can_self_mark'] = true;
         } catch (\Throwable $e) {
             \Log::warning('home work widget failed: '.$e->getMessage());
         }
 
         $canSeeDueCheques = $this->canSeeDueCheques($user, $is_admin);
-        $overdueChequeCount = $canSeeDueCheques ? $this->countPendingPurchaseCheques((int) $business_id, 'overdue') : 0;
-        $dueSoonChequeCount = $canSeeDueCheques ? $this->countPendingPurchaseCheques((int) $business_id, 'due_soon') : 0;
+        $overdueChequeCount = $canSeeDueCheques ? $this->countPendingCheques((int) $business_id, 'overdue') : 0;
+        $dueSoonChequeCount = $canSeeDueCheques ? $this->countPendingCheques((int) $business_id, 'due_soon') : 0;
         $dueChequeCount = $overdueChequeCount; // legacy card alias
         $rawPurchaseDueCount = $canSeeDueCheques ? $this->countRawPurchaseDue((int) $business_id) : 0;
-        $overdueCheques = $canSeeDueCheques ? $this->listPendingPurchaseCheques((int) $business_id, 'overdue', 8) : collect();
-        $dueSoonCheques = $canSeeDueCheques ? $this->listPendingPurchaseCheques((int) $business_id, 'due_soon', 8) : collect();
+        $overdueCheques = $canSeeDueCheques ? $this->listPendingCheques((int) $business_id, 'overdue', 8) : collect();
+        $dueSoonCheques = $canSeeDueCheques ? $this->listPendingCheques((int) $business_id, 'due_soon', 8) : collect();
 
         $canSeeOutstandingPayments = $is_admin || $user->can('sell.view') || $user->can('access_all_sells') || $user->can('view_due_sells_only') || $user->can('view_partial_sells_only');
         $outstandingPayments = $canSeeOutstandingPayments ? $this->listOutstandingSalePayments((int) $business_id, 8) : collect();
@@ -331,50 +332,10 @@ class HomeController extends Controller
             || $user->can('purchase.create');
     }
 
-    private function pendingChequeBaseQuery(int $businessId)
-    {
-        $query = InventoryPurchasePayment::query()
-            ->join('inventory_purchases', 'inventory_purchases.id', '=', 'inventory_purchase_payments.inventory_purchase_id')
-            ->leftJoin('contacts', 'contacts.id', '=', 'inventory_purchases.contact_id')
-            ->where('inventory_purchases.business_id', $businessId)
-            ->where('inventory_purchase_payments.method', 'cheque')
-            ->whereNotNull('inventory_purchase_payments.cheque_date');
-
-        if (Schema::hasColumn('inventory_purchase_payments', 'cheque_cleared_at')) {
-            $query->whereNull('inventory_purchase_payments.cheque_cleared_at');
-        }
-
-        return $query;
-    }
-
-    private function applyChequeHorizon($query, string $horizon)
-    {
-        $today = now()->toDateString();
-        if ($horizon === 'overdue') {
-            return $query->whereDate('inventory_purchase_payments.cheque_date', '<', $today);
-        }
-        if ($horizon === 'due_soon') {
-            return $query->whereDate('inventory_purchase_payments.cheque_date', '>=', $today)
-                ->whereDate('inventory_purchase_payments.cheque_date', '<=', now()->addDays(7)->toDateString());
-        }
-
-        return $query;
-    }
-
-    private function countPendingPurchaseCheques(int $businessId, string $horizon): int
+    private function countPendingCheques(int $businessId, string $filter): int
     {
         try {
-            if (
-                ! Schema::hasTable('inventory_purchase_payments')
-                || ! Schema::hasColumn('inventory_purchase_payments', 'cheque_date')
-            ) {
-                return 0;
-            }
-
-            $query = $this->pendingChequeBaseQuery($businessId);
-            $this->applyChequeHorizon($query, $horizon);
-
-            return (int) $query->count();
+            return ChequeRegister::count($businessId, $filter);
         } catch (\Throwable $e) {
             \Log::warning('home pending cheque count failed: '.$e->getMessage());
 
@@ -382,42 +343,15 @@ class HomeController extends Controller
         }
     }
 
-    private function listPendingPurchaseCheques(int $businessId, string $horizon, int $limit = 8)
+    private function listPendingCheques(int $businessId, string $filter, int $limit)
     {
         try {
-            if (
-                ! Schema::hasTable('inventory_purchase_payments')
-                || ! Schema::hasColumn('inventory_purchase_payments', 'cheque_date')
-            ) {
-                return collect();
-            }
-
-            $query = $this->pendingChequeBaseQuery($businessId);
-            $this->applyChequeHorizon($query, $horizon);
-
-            return $query
-                ->select([
-                    'inventory_purchase_payments.id',
-                    'inventory_purchase_payments.amount',
-                    'inventory_purchase_payments.cheque_number',
-                    'inventory_purchase_payments.cheque_date',
-                    'inventory_purchases.id as purchase_id',
-                    'inventory_purchases.ref_no',
-                    DB::raw("COALESCE(contacts.supplier_business_name, contacts.name, '—') as supplier_name"),
-                ])
-                ->orderBy('inventory_purchase_payments.cheque_date')
-                ->limit($limit)
-                ->get();
+            return ChequeRegister::rows($businessId, $filter, '', $limit);
         } catch (\Throwable $e) {
             \Log::warning('home pending cheque list failed: '.$e->getMessage());
 
             return collect();
         }
-    }
-
-    private function countDuePurchaseCheques(int $businessId): int
-    {
-        return $this->countPendingPurchaseCheques($businessId, 'overdue');
     }
 
     private function countRawPurchaseDue(int $businessId): int
@@ -662,27 +596,46 @@ class HomeController extends Controller
         if (request()->ajax()) {
             $business_id = request()->session()->get('user.business_id');
             $permitted_locations = auth()->user()->permitted_locations();
-            $products = $this->productUtil->getProductAlert($business_id, $permitted_locations);
 
-            return Datatables::of($products)
-                ->editColumn('product', function ($row) {
-                    if ($row->type == 'single') {
-                        return $row->product.' ('.$row->sku.')';
-                    } else {
-                        return $row->product.' - '.$row->product_variation.' - '.$row->variation.' ('.$row->sub_sku.')';
-                    }
-                })
-                ->editColumn('stock', function ($row) {
-                    $stock = $row->stock ? $row->stock : 0;
+            $quantity = function ($stock, $unit) {
+                return '<span data-is_quantity="true" data-orig-value="'.(float) $stock.'" class="display_currency" data-currency_symbol=false>'.(float) $stock.'</span> '.e($unit);
+            };
 
-                    return '<span data-is_quantity="true" data-orig-value="'.(float) $stock.'" class="display_currency" data-currency_symbol=false>'.(float) $stock.'</span> '.$row->unit;
-                })
-                ->removeColumn('sku')
-                ->removeColumn('sub_sku')
-                ->removeColumn('unit')
-                ->removeColumn('type')
-                ->removeColumn('product_variation')
-                ->removeColumn('variation')
+            $rows = $this->productUtil->getProductAlert($business_id, $permitted_locations)->get()
+                ->map(function ($row) use ($quantity) {
+                    $name = $row->type == 'single'
+                        ? $row->product.' ('.$row->sku.')'
+                        : $row->product.' - '.$row->product_variation.' - '.$row->variation.' ('.$row->sub_sku.')';
+
+                    return [
+                        'product' => $name,
+                        'location' => $row->location,
+                        'stock' => $quantity($row->stock, $row->unit),
+                        'quantity' => (float) $row->stock,
+                    ];
+                })->toBase();
+
+            // Raw materials are kept in one store, so they are left out when a location is picked.
+            if (empty(request()->input('location_id')) && Schema::hasTable('inventory_materials')) {
+                $materials = InventoryMaterial::with('unit')->get()
+                    ->filter(function ($material) {
+                        return $material->isLowStock();
+                    })
+                    ->map(function ($material) use ($quantity) {
+                        $unit = $material->unit->abbreviation ?? $material->unit->name ?? '';
+
+                        return [
+                            'product' => $material->name.($material->sku ? ' ('.$material->sku.')' : ''),
+                            'location' => 'Raw materials',
+                            'stock' => $quantity($material->current_stock, $unit),
+                            'quantity' => (float) $material->current_stock,
+                        ];
+                    })->toBase();
+                $rows = $rows->concat($materials);
+            }
+
+            return Datatables::of($rows->sortBy('quantity')->values())
+                ->removeColumn('quantity')
                 ->rawColumns([2])
                 ->make(false);
         }
@@ -696,69 +649,53 @@ class HomeController extends Controller
     public function getPurchasePaymentDues()
     {
         if (request()->ajax()) {
-            $business_id = request()->session()->get('user.business_id');
-            $today = \Carbon::now()->format('Y-m-d H:i:s');
+            $query = $this->paymentDuesQuery('purchase');
 
-            $query = Transaction::join(
-                'contacts as c',
-                'transactions.contact_id',
-                '=',
-                'c.id'
-            )
-                    ->leftJoin(
-                        'transaction_payments as tp',
-                        'transactions.id',
-                        '=',
-                        'tp.transaction_id'
-                    )
-                    ->where('transactions.business_id', $business_id)
-                    ->where('transactions.type', 'purchase')
-                    ->where('transactions.payment_status', '!=', 'paid')
-                    ->whereRaw("DATEDIFF( DATE_ADD( transaction_date, INTERVAL IF(transactions.pay_term_type = 'days', transactions.pay_term_number, 30 * transactions.pay_term_number) DAY), '$today') <= 7");
-
-            //Check for permitted locations of a user
-            $permitted_locations = auth()->user()->permitted_locations();
-            if ($permitted_locations != 'all') {
-                $query->whereIn('transactions.location_id', $permitted_locations);
-            }
-
-            if (! empty(request()->input('location_id'))) {
-                $query->where('transactions.location_id', request()->input('location_id'));
+            // Raw material purchases are paid on their own page, which also keeps their cheques.
+            $hasRaw = Schema::hasColumn('inventory_purchases', 'transaction_id');
+            if ($hasRaw) {
+                $query->leftJoin('inventory_purchases as ip', 'ip.transaction_id', '=', 'transactions.id');
             }
 
             $dues = $query->select(
                 'transactions.id as id',
                 'c.name as supplier',
                 'c.supplier_business_name',
-                'ref_no',
-                'final_total',
-                DB::raw('SUM(tp.amount) as total_paid')
-            )
-                        ->groupBy('transactions.id');
+                'transactions.ref_no',
+                'transactions.final_total',
+                DB::raw($hasRaw ? 'MAX(ip.id) as raw_purchase_id' : 'NULL as raw_purchase_id'),
+                DB::raw($this->dueOnSql().' as due_on'),
+                'transactions.pay_term_number',
+                DB::raw('SUM(IF(tp.is_return = 1, -1 * tp.amount, tp.amount)) as total_paid')
+            );
 
             return Datatables::of($dues)
-                ->addColumn('due', function ($row) {
-                    $total_paid = ! empty($row->total_paid) ? $row->total_paid : 0;
-                    $due = $row->final_total - $total_paid;
-
-                    return '<span class="display_currency" data-currency_symbol="true">'.
-                    $due.'</span>';
+                ->editColumn('supplier', function ($row) {
+                    return $this->dueContactName($row->supplier_business_name, $row->supplier);
                 })
-                ->addColumn('action', '@can("purchase.create") <a href="{{action([\App\Http\Controllers\TransactionPaymentController::class, \'addPayment\'], [$id])}}" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-accent add_payment_modal"><i class="fas fa-money-bill-alt"></i> @lang("purchase.add_payment")</a> @endcan')
-                ->removeColumn('supplier_business_name')
-                ->editColumn('supplier', '@if(!empty($supplier_business_name)) {{$supplier_business_name}}, <br> @endif {{$supplier}}')
                 ->editColumn('ref_no', function ($row) {
-                    if (auth()->user()->can('purchase.view')) {
-                        return  '<a href="#" data-href="'.action([\App\Http\Controllers\PurchaseController::class, 'show'], [$row->id]).'"
-                                    class="btn-modal" data-container=".view_modal">'.$row->ref_no.'</a>';
+                    if ($row->raw_purchase_id) {
+                        return '<a href="'.route('inventory.purchases.show', $row->raw_purchase_id).'">'.e($row->ref_no).'</a>';
                     }
 
-                    return $row->ref_no;
+                    return '<a href="#" data-href="'.action([\App\Http\Controllers\PurchaseController::class, 'show'], [$row->id]).'"
+                        class="btn-modal" data-container=".view_modal">'.e($row->ref_no).'</a>';
                 })
-                ->removeColumn('id')
-                ->removeColumn('final_total')
-                ->removeColumn('total_paid')
-                ->rawColumns([0, 1, 2, 3])
+                ->addColumn('due_date', function ($row) {
+                    return $this->dueDateLabel($row);
+                })
+                ->addColumn('due', function ($row) {
+                    return $this->dueAmountLabel($row);
+                })
+                ->addColumn('action', function ($row) {
+                    if ($row->raw_purchase_id) {
+                        return '<a href="'.route('inventory.purchases.show', $row->raw_purchase_id).'" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-accent"><i class="fas fa-money-bill-alt"></i> Open / pay</a>';
+                    }
+
+                    return auth()->user()->can('purchase.create') ? $this->addPaymentButton($row->id) : '';
+                })
+                ->removeColumn('id', 'supplier_business_name', 'final_total', 'raw_purchase_id', 'due_on', 'pay_term_number', 'total_paid')
+                ->rawColumns([0, 1, 2, 3, 4])
                 ->make(false);
         }
     }
@@ -771,73 +708,106 @@ class HomeController extends Controller
     public function getSalesPaymentDues()
     {
         if (request()->ajax()) {
-            $business_id = request()->session()->get('user.business_id');
-            $today = \Carbon::now()->format('Y-m-d H:i:s');
-
-            $query = Transaction::join(
-                'contacts as c',
-                'transactions.contact_id',
-                '=',
-                'c.id'
-            )
-                    ->leftJoin(
-                        'transaction_payments as tp',
-                        'transactions.id',
-                        '=',
-                        'tp.transaction_id'
-                    )
-                    ->where('transactions.business_id', $business_id)
-                    ->where('transactions.type', 'sell')
-                    ->where('transactions.payment_status', '!=', 'paid')
-                    ->whereNotNull('transactions.pay_term_number')
-                    ->whereNotNull('transactions.pay_term_type')
-                    ->whereRaw("DATEDIFF( DATE_ADD( transaction_date, INTERVAL IF(transactions.pay_term_type = 'days', transactions.pay_term_number, 30 * transactions.pay_term_number) DAY), '$today') <= 7");
-
-            //Check for permitted locations of a user
-            $permitted_locations = auth()->user()->permitted_locations();
-            if ($permitted_locations != 'all') {
-                $query->whereIn('transactions.location_id', $permitted_locations);
-            }
-
-            if (! empty(request()->input('location_id'))) {
-                $query->where('transactions.location_id', request()->input('location_id'));
-            }
-
-            $dues = $query->select(
-                'transactions.id as id',
-                'c.name as customer',
-                'c.supplier_business_name',
-                'transactions.invoice_no',
-                'final_total',
-                DB::raw('SUM(tp.amount) as total_paid')
-            )
-                        ->groupBy('transactions.id');
+            $dues = $this->paymentDuesQuery('sell')
+                ->where('transactions.status', 'final')
+                ->select(
+                    'transactions.id as id',
+                    'c.name as customer',
+                    'c.supplier_business_name',
+                    'transactions.invoice_no',
+                    'transactions.final_total',
+                    DB::raw($this->dueOnSql().' as due_on'),
+                    'transactions.pay_term_number',
+                    DB::raw('SUM(IF(tp.is_return = 1, -1 * tp.amount, tp.amount)) as total_paid')
+                );
 
             return Datatables::of($dues)
-                ->addColumn('due', function ($row) {
-                    $total_paid = ! empty($row->total_paid) ? $row->total_paid : 0;
-                    $due = $row->final_total - $total_paid;
-
-                    return '<span class="display_currency" data-currency_symbol="true">'.
-                    $due.'</span>';
+                ->editColumn('customer', function ($row) {
+                    return $this->dueContactName($row->supplier_business_name, $row->customer);
                 })
                 ->editColumn('invoice_no', function ($row) {
-                    if (auth()->user()->can('sell.view')) {
-                        return  '<a href="#" data-href="'.action([\App\Http\Controllers\SellController::class, 'show'], [$row->id]).'"
-                                    class="btn-modal" data-container=".view_modal">'.$row->invoice_no.'</a>';
-                    }
-
-                    return $row->invoice_no;
+                    return '<a href="'.action([\App\Http\Controllers\SellController::class, 'show'], [$row->id]).'">'.e($row->invoice_no).'</a>';
                 })
-                ->addColumn('action', '@if(auth()->user()->can("sell.create") || auth()->user()->can("direct_sell.access")) <a href="{{action([\App\Http\Controllers\TransactionPaymentController::class, \'addPayment\'], [$id])}}" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-accent add_payment_modal"><i class="fas fa-money-bill-alt"></i> @lang("purchase.add_payment")</a> @endif')
-                ->editColumn('customer', '@if(!empty($supplier_business_name)) {{$supplier_business_name}}, <br> @endif {{$customer}}')
-                ->removeColumn('supplier_business_name')
-                ->removeColumn('id')
-                ->removeColumn('final_total')
-                ->removeColumn('total_paid')
-                ->rawColumns([0, 1, 2, 3])
+                ->addColumn('due_date', function ($row) {
+                    return $this->dueDateLabel($row);
+                })
+                ->addColumn('due', function ($row) {
+                    return $this->dueAmountLabel($row);
+                })
+                ->addColumn('action', function ($row) {
+                    $canPay = auth()->user()->can('sell.create') || auth()->user()->can('direct_sell.access');
+
+                    return $canPay ? $this->addPaymentButton($row->id) : '';
+                })
+                ->removeColumn('id', 'supplier_business_name', 'final_total', 'due_on', 'pay_term_number', 'total_paid')
+                ->rawColumns([0, 1, 2, 3, 4])
                 ->make(false);
         }
+    }
+
+    /**
+     * Unpaid bills that are overdue or due within 7 days, oldest due date first.
+     * A bill without a pay term is due from its own date.
+     */
+    private function paymentDuesQuery(string $type)
+    {
+        $query = Transaction::leftJoin('contacts as c', 'transactions.contact_id', '=', 'c.id')
+            ->leftJoin('transaction_payments as tp', 'transactions.id', '=', 'tp.transaction_id')
+            ->where('transactions.business_id', request()->session()->get('user.business_id'))
+            ->where('transactions.type', $type)
+            ->whereIn('transactions.payment_status', ['due', 'partial'])
+            ->whereRaw($this->dueOnSql().' <= ?', [now()->addDays(7)->toDateString()]);
+
+        $permitted_locations = auth()->user()->permitted_locations();
+        if ($permitted_locations != 'all') {
+            $query->whereIn('transactions.location_id', $permitted_locations);
+        }
+        if (! empty(request()->input('location_id'))) {
+            $query->where('transactions.location_id', request()->input('location_id'));
+        }
+
+        return $query->groupBy('transactions.id')->orderBy('due_on')->orderBy('transactions.id');
+    }
+
+    private function dueOnSql(): string
+    {
+        return "DATE(CASE
+            WHEN transactions.pay_term_number > 0 AND transactions.pay_term_type = 'days'
+                THEN DATE_ADD(transactions.transaction_date, INTERVAL transactions.pay_term_number DAY)
+            WHEN transactions.pay_term_number > 0 AND transactions.pay_term_type = 'months'
+                THEN DATE_ADD(transactions.transaction_date, INTERVAL transactions.pay_term_number MONTH)
+            ELSE transactions.transaction_date END)";
+    }
+
+    private function dueContactName($businessName, $name): string
+    {
+        return implode('<br>', array_map('e', array_unique(array_filter([$businessName, $name])))) ?: '—';
+    }
+
+    private function dueDateLabel($row): string
+    {
+        $dueOn = \Carbon::parse($row->due_on);
+        $label = $dueOn->format(session('business.date_format'));
+        $days = $dueOn->diffInDays(today(), false);
+
+        if (empty($row->pay_term_number)) {
+            return $label.'<br><small class="text-muted">No pay term · '.$days.' day(s) old</small>';
+        }
+        if ($days > 0) {
+            return $label.'<br><small class="text-danger">'.$days.' day(s) overdue</small>';
+        }
+
+        return $label.'<br><small class="text-muted">'.($days == 0 ? 'Due today' : 'In '.abs($days).' day(s)').'</small>';
+    }
+
+    private function dueAmountLabel($row): string
+    {
+        return '<span class="display_currency" data-currency_symbol="true">'.((float) $row->final_total - (float) $row->total_paid).'</span>';
+    }
+
+    private function addPaymentButton($transactionId): string
+    {
+        return '<a href="'.action([\App\Http\Controllers\TransactionPaymentController::class, 'addPayment'], [$transactionId]).'" class="tw-dw-btn tw-dw-btn-xs tw-dw-btn-outline tw-dw-btn-accent add_payment_modal"><i class="fas fa-money-bill-alt"></i> '.__('purchase.add_payment').'</a>';
     }
 
     public function loadMoreNotifications()

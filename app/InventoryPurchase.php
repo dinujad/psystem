@@ -101,8 +101,7 @@ class InventoryPurchase extends Model
         }
 
         return round((float) $this->payments()
-            ->where('method', 'cheque')
-            ->whereNull('cheque_cleared_at')
+            ->pendingCheques()
             ->sum('amount'), 4);
     }
 

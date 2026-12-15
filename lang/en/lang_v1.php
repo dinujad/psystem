@@ -532,7 +532,7 @@ return [
     'tooltip_columnize_taxes_heading' => 'Enter tax name for headings, heading should be present in tax name. For example headings can be: CGST, SGST, IGST & CESS. For tax names CGST@8% or CGST@10%; SGST@10% or SGST@8% etc',
     'sales_payment_dues' => 'Sales Payment Due',
     'purchase_payment_dues' => 'Purchase Payment Due',
-    'tooltip_sales_payment_dues' => "Pending payment for Sales. <br/><small class='text-muted'>Based on invoice pay term. <br/> Showing payments to be received in 7 days or less.</small>",
+    'tooltip_sales_payment_dues' => "Pending payment for Sales. <br/><small class='text-muted'>Showing overdue invoices and those due in 7 days or less. <br/> An invoice without a pay term is due from its invoice date.</small>",
     'edit_product_price_from_sale_screen' => 'Edit product price from sales screen',
     'edit_product_discount_from_sale_screen' => 'Edit product discount from Sale screen',
     'autosend_email' => 'Auto Send Email',

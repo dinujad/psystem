@@ -85,7 +85,7 @@
             <h3 style="margin:18px 0 8px;font-size:15px;font-weight:800;">Payments</h3>
             <table class="rmp-table">
                 <thead>
-                    <tr><th>Date</th><th>Purchase</th><th>Method</th><th>Amount</th><th>Note</th></tr>
+                    <tr><th>Date</th><th>Purchase</th><th>Method</th><th>Paid from</th><th>Amount</th><th>Note</th></tr>
                 </thead>
                 <tbody>
                     @forelse($payments as $payment)
@@ -93,11 +93,12 @@
                         <td>{{ $payment['date'] ? \Carbon\Carbon::parse($payment['date'])->format('d M Y') : '—' }}</td>
                         <td><a href="{{ route('inventory.purchases.show', $payment['purchase_id']) }}">{{ $payment['ref'] }}</a></td>
                         <td>{{ $payment['method'] }}</td>
+                        <td>{{ $payment['paid_from'] ?: '—' }}</td>
                         <td>Rs. {{ number_format($payment['amount'], 2) }}</td>
                         <td>{{ $payment['note'] ?: '—' }}</td>
                     </tr>
                     @empty
-                    <tr><td colspan="5">No payments yet.</td></tr>
+                    <tr><td colspan="6">No payments yet.</td></tr>
                     @endforelse
                 </tbody>
             </table>

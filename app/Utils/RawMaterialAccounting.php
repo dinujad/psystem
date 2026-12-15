@@ -8,6 +8,7 @@ use App\InventoryPurchase;
 use App\InventoryPurchasePayment;
 use App\Transaction;
 use App\TransactionPayment;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class RawMaterialAccounting
@@ -36,7 +37,15 @@ class RawMaterialAccounting
             return;
         }
 
+        $hasCleared = Schema::hasColumn('inventory_purchase_payments', 'cheque_cleared_at');
+
         $payments = InventoryPurchasePayment::whereNull('transaction_payment_id')
+            ->when($hasCleared, function ($query) {
+                // Pending cheques are not money out yet, so they are not posted.
+                $query->where(function ($q) {
+                    $q->where('method', '!=', 'cheque')->orWhereNotNull('cheque_cleared_at');
+                });
+            })
             ->whereHas('purchase', function ($query) use ($businessId) {
                 $query->where('business_id', $businessId)->whereNotNull('transaction_id');
             })
@@ -46,6 +55,67 @@ class RawMaterialAccounting
 
         foreach ($payments as $payment) {
             self::syncPayment($payment->purchase, $payment);
+        }
+
+        if (! $hasCleared) {
+            return;
+        }
+
+        // Older code posted some pending cheques (and kept reopened ones posted): take them back out.
+        $wronglyPosted = InventoryPurchasePayment::whereNotNull('transaction_payment_id')
+            ->where('method', 'cheque')
+            ->whereNull('cheque_cleared_at')
+            ->whereHas('purchase', function ($query) use ($businessId) {
+                $query->where('business_id', $businessId);
+            })
+            ->with('purchase')
+            ->limit(100)
+            ->get();
+
+        foreach ($wronglyPosted as $payment) {
+            DB::transaction(function () use ($payment) {
+                self::unsyncPayment($payment->purchase, $payment);
+            });
+        }
+    }
+
+    /**
+     * Remove a payment from the accounts (bank account entry, ledger posting and the
+     * linked purchase payment). Used when a cheque goes back to pending or is cancelled.
+     */
+    public static function unsyncPayment(InventoryPurchase $purchase, InventoryPurchasePayment $payment): void
+    {
+        if (
+            ! Schema::hasColumn('inventory_purchase_payments', 'transaction_payment_id')
+            || empty($payment->transaction_payment_id)
+        ) {
+            return;
+        }
+
+        $transactionPayment = TransactionPayment::where('business_id', $purchase->business_id)
+            ->where('id', $payment->transaction_payment_id)
+            ->first();
+
+        $payment->transaction_payment_id = null;
+        $payment->save();
+
+        if (! $transactionPayment) {
+            return;
+        }
+
+        AccountTransaction::where('transaction_payment_id', $transactionPayment->id)->delete();
+
+        if (Transaction::where('id', $transactionPayment->transaction_id)->exists()) {
+            // Same path as deleting a payment by hand: logs it and clears the ledger posting.
+            TransactionPayment::deletePayment($transactionPayment);
+        } else {
+            $transactionPayment->delete();
+        }
+
+        if (! empty($purchase->transaction_id)) {
+            Transaction::where('id', $purchase->transaction_id)->update([
+                'payment_status' => $purchase->payment_status ?: 'due',
+            ]);
         }
     }
 
@@ -119,6 +189,16 @@ class RawMaterialAccounting
             return;
         }
 
+        $tracksCheques = Schema::hasColumn('inventory_purchase_payments', 'cheque_cleared_at');
+        if ($tracksCheques && ! $payment->isChequeCleared()) {
+            self::unsyncPayment($purchase, $payment);
+
+            return;
+        }
+
+        // A cheque leaves the bank on the day it clears, not the day it was written.
+        $paidOn = $tracksCheques && $payment->method === 'cheque' ? $payment->cheque_cleared_at : $payment->paid_on;
+
         if (empty($purchase->transaction_id)) {
             self::syncPurchase($purchase);
             $purchase->refresh();
@@ -138,7 +218,7 @@ class RawMaterialAccounting
             'business_id' => $purchase->business_id,
             'amount' => $payment->amount,
             'method' => $method,
-            'paid_on' => $payment->paid_on ? $payment->paid_on->format('Y-m-d').' 00:00:00' : now(),
+            'paid_on' => $paidOn ? $paidOn->format('Y-m-d').' 00:00:00' : now(),
             'created_by' => $payment->created_by,
             'payment_for' => $purchase->contact_id,
             'note' => $payment->note,

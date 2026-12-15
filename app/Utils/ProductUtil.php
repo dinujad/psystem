@@ -2453,8 +2453,8 @@ class ProductUtil extends Util
                 ->where('p.enable_stock', 1)
                 ->where('p.is_inactive', 0)
                 ->whereNull('v.deleted_at')
-                ->whereNotNull('p.alert_quantity')
-                ->whereRaw('variation_location_details.qty_available <= p.alert_quantity');
+                // No alert quantity set: alert when the product runs out.
+                ->whereRaw('variation_location_details.qty_available <= COALESCE(p.alert_quantity, 0)');
 
              //Check for permitted locations of a user
              if(!empty($permitted_locations)){

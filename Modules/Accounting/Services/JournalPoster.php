@@ -28,7 +28,8 @@ class JournalPoster
 
     /**
      * @param  array  $header  location_id, currency_id, date (Y-m-d), transaction_type,
-     *                         transaction_sub_type?, reference?, notes?, payment_type_id?, created_by?
+     *                         transaction_sub_type?, reference?, notes?, payment_type_id?, created_by?,
+     *                         reversible? (true = may be reversed from Journal Entries)
      * @param  array  $lines  each: account_id, debit?, credit?, notes?, tag? (stored in journal_entries.name)
      * @return string the transaction number
      */
@@ -92,7 +93,7 @@ class JournalPoster
             // from the generic journal screens.
             $entry->manual_entry = 0;
             $entry->reversed = 0;
-            $entry->reversible = 0;
+            $entry->reversible = empty($header['reversible']) ? 0 : 1;
             $entry->notes = $line['notes'] ?? ($header['notes'] ?? null);
             $entry->save();
 
