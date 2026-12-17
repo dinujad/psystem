@@ -80,6 +80,14 @@ class EssentialsServiceProvider extends ServiceProvider
                 } catch (\Throwable $e) {
                     \Log::warning('Production timers not stopped: '.$e->getMessage());
                 }
+                // Work nothing was said about before Out: the managers are told. Nothing is closed.
+                try {
+                    if (\App\Services\WorkLeftovers::ready() && substr((string) $row->clock_in_time, 0, 10) === now()->toDateString()) {
+                        (new \App\Services\WorkLeftovers((int) $row->business_id))->afterOut((int) $row->user_id, now()->toDateString());
+                    }
+                } catch (\Throwable $e) {
+                    \Log::warning('Unfinished work not checked: '.$e->getMessage());
+                }
             }
         });
 

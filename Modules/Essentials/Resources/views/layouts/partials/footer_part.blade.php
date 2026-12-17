@@ -8,6 +8,12 @@
         // Own attendance button in the header: the place is read first, the server checks it.
         $('#my_attendance_btn').on('click', function () {
             var btn = $(this);
+            // Before Out: say what happens to the work that is not finished.
+            if (String(btn.data('url')).indexOf('today-out') !== -1 && window.WorkLeaving && !btn.data('asked')) {
+                WorkLeaving.ask(function () { btn.data('asked', 1); btn.trigger('click'); });
+                return;
+            }
+            btn.data('asked', 0);
             function stop(msg) {
                 toastr.error(msg);
                 btn.prop('disabled', false);
@@ -46,7 +52,12 @@
         });
 
 		$('.clock_in_btn, .clock_out_btn').click( function() {
-            var type = $(this).data('type');
+            var type = $(this).data('type'), self = $(this);
+            if (type == 'clock_out' && window.WorkLeaving && !self.data('asked')) {
+                WorkLeaving.ask(function () { self.data('asked', 1); self.trigger('click'); });
+                return;
+            }
+            self.data('asked', 0);
             if (type == 'clock_in') {
                 $('#clock_in_clock_out_modal').find('#clock_in_text').removeClass('hide');
                 $('#clock_in_clock_out_modal').find('#clock_out_text').addClass('hide');

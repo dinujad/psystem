@@ -49,6 +49,13 @@ class ProductionFlow
         'todo_messages' => true,
         'remind_jobs' => true, 'day_summary' => true,
         'manager_numbers' => '',
+        // Alerts to the managers. Minutes or percent; 0 switches one off.
+        'alert_idle' => 20, 'alert_free' => 45, 'alert_over' => 50, 'alert_quiet' => 60,
+        'alert_deadline' => true, 'alert_urgent' => true, 'alert_unfinished' => true, 'alert_sensitive' => true, 'alert_help' => 15,
+        'night_from' => 22, 'night_to' => 6, 'many_discounts' => 10,
+        'weekly_report' => true,
+        'ot_approval' => false, 'ot_approval_from' => '',
+        'notify_delay' => false, 'track_link' => true,
     ];
 
     /** A timer left running longer than this was forgotten, not worked. */

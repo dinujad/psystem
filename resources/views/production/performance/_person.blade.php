@@ -25,6 +25,7 @@
     <div class="pp-tile"><span>Rated by people</span><div>@include('production.performance._stars', ['value' => $person['people'], 'count' => $person['people_count']])</div></div>
     <div class="pp-tile"><span>Speed, by the system</span><div>@include('production.performance._stars', ['value' => $person['speed'], 'count' => $person['speed_count']])</div></div>
     <div class="pp-tile"><span>Sent back, own mistake</span><div>{{ $person['faults'] }}@if($person['loss'] > 0) <small>loss Rs. {{ number_format($person['loss'], 2) }}</small>@endif</div></div>
+    <div class="pp-tile"><span>Went home with work not finished</span><div>{{ $person['left'] ?? 0 }}@if(! empty($person['left_silent'])) <small class="pp-bad">{{ $person['left_silent'] }} without saying</small>@endif</div></div>
 </div>
 
 <div class="pp-card">
@@ -127,6 +128,9 @@
         @empty
         <div class="pp-dim">No ratings in this period.</div>
         @endforelse
+        @foreach($person['left_reasons'] ?? [] as $reason)
+        <div style="padding:8px 0;border-top:1px solid #f0f1f3;"><span class="pp-dim">Left unfinished</span><div>{{ $reason }}</div></div>
+        @endforeach
         @foreach($person['reworks'] as $r)
         <div style="padding:8px 0;border-top:1px solid #f0f1f3;"><span class="pp-bad">Sent back</span> <small>@if($r->job)<a href="{{ route('production.show', $r->job_id) }}">{{ $r->job->job_number }}</a>@endif {{ $r->created_at->format('d M') }}</small><div>{{ $r->reason }}</div></div>
         @endforeach

@@ -93,6 +93,8 @@ Route::middleware(['setData'])->group(function () {
 
     Route::get('/invoice/{token}', [SellPosController::class, 'showInvoice'])
         ->name('show_invoice');
+    // The customer's link to see where the production job is. No login.
+    Route::get('/track/{token}', [\App\Http\Controllers\TrackController::class, 'show'])->name('track');
     Route::get('/quote/{token}', [SellPosController::class, 'showInvoice'])
         ->name('show_quote');
     Route::get('/invoice/{token}/download', [SellPosController::class, 'downloadPdfByToken'])
@@ -754,6 +756,7 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::delete('/files/{file}', [\App\Http\Controllers\ProductionController::class, 'deleteFile'])->name('file.delete');
         Route::get('/files/{file}/download', [\App\Http\Controllers\ProductionController::class, 'downloadFile'])->name('file.download');
         Route::delete('/{job}/materials/{usage}', [\App\Http\Controllers\ProductionController::class, 'removeMaterial'])->name('materials.remove');
+        Route::post('/{job}/materials/{usage}/waste', [\App\Http\Controllers\ProductionWorkflowController::class, 'materialWaste'])->name('materials.waste');
         Route::get('/pulse', [\App\Http\Controllers\ProductionWorkflowController::class, 'pulse'])->name('pulse');
         Route::get('/invoices/search', [\App\Http\Controllers\ProductionWorkflowController::class, 'searchInvoices'])->name('invoices.search');
         Route::prefix('performance')->name('performance')->group(function () {
@@ -763,6 +766,7 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
             Route::post('/check/{item}', [\App\Http\Controllers\ProductionPerformanceController::class, 'check'])->name('.check');
             Route::get('/mine', [\App\Http\Controllers\ProductionPerformanceController::class, 'mine'])->name('.mine');
             Route::get('/my-tasks', [\App\Http\Controllers\ProductionPerformanceController::class, 'myTasks'])->name('.my_tasks');
+            Route::get('/owner', [\App\Http\Controllers\ProductionPerformanceController::class, 'owner'])->name('.owner');
         });
         Route::get('/{job}', [\App\Http\Controllers\ProductionController::class, 'show'])->name('show');
         Route::get('/{job}/edit', [\App\Http\Controllers\ProductionController::class, 'edit'])->name('edit');
@@ -800,6 +804,20 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
         Route::post('/break/start', 'startBreak')->name('break.start');
         Route::post('/break/end', 'endBreak')->name('break.end');
         Route::post('/ping', 'ping')->name('ping');
+        Route::get('/my-day', 'myDay')->name('my_day');
+        Route::get('/leaving', 'leaving')->name('leaving');
+        Route::post('/leaving', 'saveLeaving')->name('leaving.save');
+        Route::post('/leftover/{leftover}/go-on', 'goOn')->name('leftover.go_on');
+        Route::post('/leftover/{leftover}/decide', 'decideLeftover')->name('leftover.decide');
+        Route::get('/help', 'helpOptions')->name('help.options');
+        Route::post('/help', 'askHelp')->name('help');
+        Route::post('/help/{help}/answer', 'answerHelp')->name('help.answer');
+        Route::post('/help/{help}/sorted', 'helpSorted')->name('help.sorted');
+        Route::post('/ot', 'decideOt')->name('ot');
+        Route::post('/skill', 'setSkill')->name('skill');
+        Route::post('/machines', 'saveMachine')->name('machines.save');
+        Route::post('/machines/{machine}/down', 'machineDown')->name('machines.down');
+        Route::post('/machines/{machine}/up', 'machineUp')->name('machines.up');
         Route::get('/handover', 'handoverOptions')->name('handover.options');
         Route::post('/handover', 'handover')->name('handover');
         Route::post('/handover/{handover}/answer', 'answerHandover')->name('handover.answer');

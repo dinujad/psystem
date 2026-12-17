@@ -50,6 +50,15 @@ class WorkReminders
         }
         if (Cache::add('system_activity_pruned_'.now()->toDateString(), 1, 86400)) {
             SystemActivity::prune();
+            WorkWatch::prune();
+        }
+        // Alerts to the managers, the weekly report and the late-job message to customers.
+        if (WorkWatch::ready()) {
+            try {
+                (new WorkWatch($first ? (int) $first->id : 1))->run();
+            } catch (\Throwable $e) {
+                \Log::warning('Work alerts failed: '.$e->getMessage());
+            }
         }
         date_default_timezone_set($zone);
     }

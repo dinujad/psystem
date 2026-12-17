@@ -21,7 +21,15 @@
     <div class="pp-tile"><b>{{ $team['count']['out'] }}</b><span>Not in today</span></div>
     <div class="pp-tile"><b>{{ array_sum(array_column($team['sections'], 'waiting')) }}</b><span>Jobs waiting, nobody on them</span></div>
     <div class="pp-tile"><b>{{ array_sum(array_map(fn ($s) => count($s['ready']), $team['sections'])) }}</b><span>Finished, not moved on</span></div>
+    <div class="pp-tile"><b>{{ $team['count']['ot'] ?? 0 }}</b><span>Working after the shift (OT)</span></div>
 </div>
+
+@if(! empty($team['help']) && $team['help']->isNotEmpty())
+<div class="pp-card" style="border-color:#b91c1c;">
+    <h2>Asking for help ({{ $team['help']->count() }})</h2>
+    @include('production.performance._help_rows', ['rows' => $team['help']])
+</div>
+@endif
 
 @if($team['alerts'])
 <div class="pp-card">
@@ -58,7 +66,8 @@
         @forelse($team['rows'] as $r)
             <tr>
                 <td><a href="{{ route('production.performance', ['tab' => 'employees', 'user' => $r['id']]) }}"><b>{{ $r['name'] }}</b></a><br><small>{{ $r['sections'] ?: 'Office' }}</small></td>
-                <td><span class="pp-state {{ $r['state'] }}">{{ $states[$r['state']] }}</span>@if($r['since'])<br><small>{{ $dur($r['minutes']) }}</small>@endif</td>
+                <td><span class="pp-state {{ $r['state'] }}">{{ $states[$r['state']] }}</span>@if($r['since'])<br><small>{{ $dur($r['minutes']) }}</small>@endif
+                    @if(! empty($r['ot']))<br><span class="pp-ot" title="Shift ended at {{ $r['ot']['shift_end'] }}">OT {{ $dur($r['ot']['minutes']) }}</span>@endif</td>
                 <td style="min-width:170px;">
                     @foreach($r['doing'] as $work)
                     <div>@if($work['type'] === 'break'){{ $work['label'] }}@elseif($work['url'])<a href="{{ $work['url'] }}">{{ $work['label'] }}</a>@else To-do: {{ $work['label'] }}@endif <small>since {{ date('h:i A', $work['since']) }}</small></div>

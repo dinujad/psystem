@@ -38,7 +38,7 @@
                 <td class="num">{{ $dur($r['worked']) }}</td>
                 <td class="num">{{ $dur($r['free']) }}</td>
                 <td class="num">{{ $r['busy'] }}%</td>
-                <td>@if($r['lost'])<span class="pp-bad">-{{ $r['lost'] }}</span> <small>{{ implode(', ', array_filter([$r['faults'] ? $r['faults'].' sent back' : '', $r['overdue'] ? $r['overdue'].' overdue' : ''])) }}</small>@endif</td>
+                <td>@if($r['lost'])<span class="pp-bad">-{{ $r['lost'] }}</span> <small>{{ implode(', ', array_filter([$r['faults'] ? $r['faults'].' sent back' : '', $r['overdue'] ? $r['overdue'].' overdue' : '', $r['left_silent'] ? $r['left_silent'].' left without saying' : ''])) }}</small>@endif</td>
             </tr>
         @empty
             <tr><td colspan="12" class="pp-empty">No staff in this section.</td></tr>

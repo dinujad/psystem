@@ -20,6 +20,20 @@ var MyTasks = (function () {
         }).then(function (html) { if (!busy) { box.innerHTML = html; } }).catch(function () {});
     }
     function send(b) {
+        if (b.dataset.goOn) {
+            busy = b.disabled = true;
+            fetch({!! json_encode(url('work/leftover'), JSON_HEX_TAG) !!} + '/' + b.dataset.goOn + '/go-on', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': {!! json_encode(csrf_token(), JSON_HEX_TAG) !!}, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: '{}'
+            }).then(function (r) { return r.json(); }).then(function (d) {
+                busy = b.disabled = false;
+                if (!d.success) { alert(d.message || 'Could not start.'); }
+                if (d.success && window.WorkBreakUi) { WorkBreakUi.working(); }
+                load();
+            }).catch(function () { busy = b.disabled = false; alert('No connection. Try again.'); });
+            return;
+        }
         var url = b.dataset.pause
             ? {!! json_encode(url('production'), JSON_HEX_TAG) !!} + '/' + b.dataset.pause + '/task/pause'
             : {!! json_encode(url('employee-todos/items'), JSON_HEX_TAG) !!} + '/' + b.dataset.todo + '/' + b.dataset.do;
@@ -37,7 +51,7 @@ var MyTasks = (function () {
         }).catch(function () { busy = b.disabled = false; alert('No connection. Try again.'); });
     }
     box.addEventListener('click', function (e) {
-        var b = e.target.closest('[data-todo],[data-pause],[data-give],[data-break-end]');
+        var b = e.target.closest('[data-todo],[data-pause],[data-give],[data-break-end],[data-go-on]');
         if (!b || busy) { return; }
         if (b.hasAttribute('data-give')) { Handover.open(null, b.dataset.give || null); return; }
         if (b.hasAttribute('data-break-end')) { if (window.WorkBreakUi) { WorkBreakUi.end(); } return; }

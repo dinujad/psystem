@@ -17,7 +17,11 @@ class TrackSystemActivity
     public function terminate(Request $request, $response): void
     {
         try {
-            app(SystemActivity::class)->record($request, method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 200);
+            $status = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 200;
+            app(SystemActivity::class)->record($request, $status);
+            if ($status < 400 && auth()->check()) {
+                \App\Services\SensitiveActions::fromRequest($request);
+            }
         } catch (\Throwable $e) {
             \Log::warning('System activity not saved: '.$e->getMessage());
         }

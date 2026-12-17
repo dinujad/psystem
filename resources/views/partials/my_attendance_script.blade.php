@@ -73,7 +73,13 @@
             mark("{{ url('hrm/attendance/today-arrive') }}", $(this));
         });
         $('#home_out_btn').on('click', function () {
-            mark("{{ url('hrm/attendance/today-out') }}", $(this));
+            var btn = $(this);
+            // Before Out: say what happens to the work that is not finished.
+            if (window.WorkLeaving) {
+                WorkLeaving.ask(function () { mark("{{ url('hrm/attendance/today-out') }}", btn); });
+                return;
+            }
+            mark("{{ url('hrm/attendance/today-out') }}", btn);
         });
     })();
 </script>

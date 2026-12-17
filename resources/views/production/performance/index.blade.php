@@ -8,10 +8,11 @@
 @section('content')
 <div class="pp">
     <h1>Production Performance</h1>
-    <p class="pp-sub">Who is working, who is free and how well everybody works.</p>
+    <p class="pp-sub">Who is working, who is free and how well everybody works. <a href="{{ route('production.performance.owner') }}">Phone view</a></p>
     <nav class="pp-tabs">
-        @foreach(['live' => 'Now', 'ranking' => 'Ranking', 'employees' => 'Employee reports', 'system' => 'System use', 'breaks' => 'Breaks', 'handovers' => 'Work given to others', 'times' => 'Correct times', 'ratings' => 'Final ratings'] as $key => $label)
-        <a href="{{ route('production.performance', ['tab' => $key]) }}" class="{{ $tab === $key ? 'on' : '' }}">{{ $label }}{{ $key === 'ratings' && $waitingCount ? ' ('.$waitingCount.')' : '' }}</a>
+        @foreach($tabs as $key => $label)
+        @php $tabCount = ['ratings' => $waitingCount, 'unfinished' => $counts['unfinished'], 'alerts' => $counts['help']][$key] ?? 0; @endphp
+        <a href="{{ route('production.performance', ['tab' => $key]) }}" class="{{ $tab === $key ? 'on' : '' }}">{{ $label }}{{ $tabCount ? ' ('.$tabCount.')' : '' }}</a>
         @endforeach
     </nav>
 
@@ -53,7 +54,7 @@
         </table>
     </div>
     @endif
-    @elseif($tab === 'breaks' || $tab === 'handovers' || $tab === 'times' || $tab === 'system')
+    @elseif(in_array($tab, ['breaks', 'handovers', 'times', 'system', 'unfinished', 'ot', 'watch', 'alerts', 'workload', 'machines', 'profit', 'scorecard'], true))
     @include('production.performance._'.$tab)
     @else
     <div class="pp-card">
@@ -90,6 +91,7 @@ document.addEventListener('click', function (e) {
     }).forEach(function (r) { body.appendChild(r); });
 });
 </script>
+@include('production.performance._work_js')
 @if($tab === 'live')
 <script>Assign.live('ppLive', {!! json_encode(route('production.performance.live'), JSON_HEX_TAG) !!});</script>
 @endif

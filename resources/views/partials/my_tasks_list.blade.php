@@ -7,12 +7,35 @@
     $mtBox = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
     $mtName = fn ($user) => \App\ProductionJobAssignment::userDisplayName($user);
 @endphp
-@if($myTodos || $myLater || $myPlace || $myRunning || $myDone || $myNamed || $myBreak || $myGiven->isNotEmpty())
+@php $myLeft = $myLeft ?? collect(); $myHelp = $myHelp ?? collect(); @endphp
+@if($myTodos || $myLater || $myPlace || $myRunning || $myDone || $myNamed || $myBreak || $myGiven->isNotEmpty() || $myLeft->isNotEmpty() || $myHelp->isNotEmpty())
 <div style="background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:16px;font-size:14px;color:#1f2937;">
     <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;">
         <b style="font-size:15px;color:#111827;">My work today</b>
-        <a href="{{ route('production.performance.mine') }}" style="font-weight:700;">{{ $myPlace ? 'This week: place '.$myPlace['rank'].' of '.$myPlace['of'].', '.$myPlace['score'].' points' : 'My performance' }}</a>
+        <span><a href="{{ route('work.my_day') }}" style="font-weight:700;margin-right:12px;">My day</a>
+        <a href="{{ route('production.performance.mine') }}" style="font-weight:700;">{{ $myPlace ? 'This week: place '.$myPlace['rank'].' of '.$myPlace['of'].', '.$myPlace['score'].' points' : 'My performance' }}</a></span>
     </div>
+    @if($myLeft->isNotEmpty())
+    <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;">
+        <b style="color:#9a3412;">Not finished from before ({{ $myLeft->count() }})</b>
+        @foreach($myLeft as $left)
+        <div style="{{ $mtRow }}border-color:#fed7aa;">
+            <div style="flex:1 1 200px;min-width:0;"><b>{{ $left->work }}</b>
+                <div style="color:#4b5563;font-size:12px;">Left on {{ $left->day->format('D d M') }}{{ $left->percent !== null ? ', '.$left->percent.'% done' : '' }}{{ $left->reason ? '. '.$left->reason : '' }}</div>
+            </div>
+            <button type="button" data-go-on="{{ $left->id }}" style="{{ $mtMain }}#1d4ed8;">Continue</button>
+        </div>
+        @endforeach
+    </div>
+    @endif
+    @foreach($myHelp as $help)
+    <div style="{{ $mtRow }}">
+        <div style="flex:1 1 200px;min-width:0;"><b style="color:#b91c1c;">{{ \App\HelpRequest::KINDS[$help->kind] ?? '' }}</b> asked at {{ $help->created_at->format('h:i A') }}
+            <div style="color:#4b5563;font-size:12px;">Your timers are paused. The manager is told.</div>
+        </div>
+        <button type="button" onclick="HelpUi.sorted({{ $help->id }})" style="{{ $mtPlain }}">It is sorted</button>
+    </div>
+    @endforeach
     @if($myBreak)
     <div style="{{ $mtRow }}">
         <div style="flex:1 1 200px;min-width:0;"><b>{{ $myBreak->label() }}</b> since {{ $myBreak->started_at->format('h:i A') }} ({{ $mtDur($myBreak->started_at->diffInMinutes(now())) }})

@@ -104,6 +104,32 @@ class ProductionWorkflowController extends Controller
         return $this->act($job, fn () => $this->flow->restore($job, auth()->id()));
     }
 
+    /** Part of a material used on the job was spoilt. The stock stays as it is: it was used. */
+    public function materialWaste(Request $request, ProductionJob $job, \App\ProductionJobMaterial $usage)
+    {
+        abort_unless((int) $usage->job_id === (int) $job->id, 404);
+        $data = $request->validate(['waste_quantity' => ['required', 'numeric', 'min:0'], 'waste_reason' => ['nullable', 'string', 'max:300']],
+            ['waste_quantity.required' => 'Enter how much was wasted.']);
+        if ($job->current_stage === 'completed' && ! $this->isProductionManager()) {
+            return response()->json(['success' => false, 'message' => 'Only the Production Manager can change a finished job.'], 403);
+        }
+        if (! $this->isProductionManager() && ! $this->canAccessJob($job)) {
+            return response()->json(['success' => false, 'message' => 'This job is not in your section now.'], 403);
+        }
+        $qty = (float) $data['waste_quantity'];
+        if ($qty > (float) $usage->quantity) {
+            return response()->json(['success' => false, 'message' => 'Waste cannot be more than the '.(float) $usage->quantity.' used.']);
+        }
+        if ($qty > 0 && mb_strlen(trim((string) ($data['waste_reason'] ?? ''))) < 3) {
+            return response()->json(['success' => false, 'message' => 'Write why it was wasted.']);
+        }
+        $usage->forceFill(['waste_quantity' => $qty, 'waste_reason' => $qty > 0 ? trim($data['waste_reason']) : null])->save();
+        $name = $usage->material->name ?? 'Material';
+        app(ProductionFlow::class)->log($job, $qty > 0 ? 'Wasted '.$qty.' of '.$name.': '.trim($data['waste_reason']) : 'Waste of '.$name.' cleared.', (int) auth()->id());
+
+        return response()->json(['success' => true, 'message' => 'Saved.']);
+    }
+
     /** Tick or untick a task of the section the job is in. */
     public function toggleTask(ProductionJob $job, ProductionJobTask $task)
     {
@@ -247,8 +273,24 @@ class ProductionWorkflowController extends Controller
     public function saveSettings(Request $request)
     {
         $this->checkManagerAccess();
-        $data = $request->validate(['manager_numbers' => ['nullable', 'string', 'max:300']]);
+        $data = $request->validate([
+            'manager_numbers' => ['nullable', 'string', 'max:300'],
+            'alert_idle' => ['nullable', 'integer', 'min:0', 'max:600'], 'alert_free' => ['nullable', 'integer', 'min:0', 'max:600'],
+            'alert_over' => ['nullable', 'integer', 'min:0', 'max:1000'], 'alert_quiet' => ['nullable', 'integer', 'min:0', 'max:600'],
+            'alert_help' => ['nullable', 'integer', 'min:0', 'max:600'], 'many_discounts' => ['nullable', 'integer', 'min:0', 'max:1000'],
+            'night_from' => ['nullable', 'integer', 'min:0', 'max:23'], 'night_to' => ['nullable', 'integer', 'min:0', 'max:23'],
+        ]);
+        $old = ProductionFlow::settings();
+        $otOn = $request->boolean('ot_approval');
         ProductionFlow::saveSettings([
+            'alert_idle' => (int) ($data['alert_idle'] ?? 0), 'alert_free' => (int) ($data['alert_free'] ?? 0), 'alert_over' => (int) ($data['alert_over'] ?? 0),
+            'alert_quiet' => (int) ($data['alert_quiet'] ?? 0), 'alert_help' => (int) ($data['alert_help'] ?? 0), 'many_discounts' => (int) ($data['many_discounts'] ?? 0),
+            'night_from' => (int) ($data['night_from'] ?? 22), 'night_to' => (int) ($data['night_to'] ?? 6),
+            'alert_deadline' => $request->boolean('alert_deadline'), 'alert_urgent' => $request->boolean('alert_urgent'),
+            'alert_unfinished' => $request->boolean('alert_unfinished'), 'alert_sensitive' => $request->boolean('alert_sensitive'),
+            'weekly_report' => $request->boolean('weekly_report'), 'notify_delay' => $request->boolean('notify_delay'), 'track_link' => $request->boolean('track_link'),
+            // OT approval counts from the day it is switched on, so earlier salaries do not change.
+            'ot_approval' => $otOn, 'ot_approval_from' => $otOn ? ($old['ot_approval'] && $old['ot_approval_from'] ? $old['ot_approval_from'] : now()->toDateString()) : '',
             'approve_every_move' => $request->boolean('approve_every_move'),
             'notify_ready' => $request->boolean('notify_ready'),
             'notify_out' => $request->boolean('notify_out'),

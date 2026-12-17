@@ -268,6 +268,19 @@ class ProductionNotifier
         return $this->sendToCustomer($job, $lines);
     }
 
+    /** The job is past the due date: say sorry, and give the link to follow it. */
+    public function notifyCustomerDelay(ProductionJob $job, ?string $link): array
+    {
+        $lines = ['We are sorry, your order is taking *longer than planned*. ⏳', '', 'We are working on it and will tell you as soon as it is ready.'];
+        if ($link) {
+            $lines[] = '';
+            $lines[] = 'See where it is now:';
+            $lines[] = $link;
+        }
+
+        return $this->sendToCustomer($job, $lines);
+    }
+
     public function notifyCustomerOut(ProductionJob $job): array
     {
         return $this->sendToCustomer($job, ['Your order has been *handed over*. 🚚', '', 'Thank you for choosing PrintWorks!']);
@@ -380,6 +393,13 @@ class ProductionNotifier
 
         if ($job->due_date) {
             $lines[] = '*Expected by:* ' . $job->due_date->format('d M Y');
+        }
+
+        $link = CustomerTracking::link($job);
+        if ($link) {
+            $lines[] = '';
+            $lines[] = 'See where your job is at any time:';
+            $lines[] = $link;
         }
 
         $lines[] = '';

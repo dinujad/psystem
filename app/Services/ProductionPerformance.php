@@ -181,8 +181,14 @@ class ProductionPerformance
 
         $count = array_count_values(array_column($rows, 'state')) + ['working' => 0, 'system' => 0, 'free' => 0, 'break' => 0, 'left' => 0, 'leave' => 0, 'out' => 0];
         $sections = $this->sections($rows);
+        // Still at work after the end of the shift: OT.
+        foreach ((new Overtime())->liveMinutes($rows) as $id => $ot) {
+            $rows[$id]['ot'] = $ot;
+        }
+        $count['ot'] = count(array_filter($rows, fn ($r) => ! empty($r['ot'])));
+        $help = \Illuminate\Support\Facades\Schema::hasTable('help_requests') ? (new HelpRequests($this->businessId))->open() : collect();
 
-        return ['rows' => $rows, 'count' => $count, 'sections' => $sections, 'checks' => $this->checks($staff), 'handovers' => $this->waitingHandovers(), 'alerts' => $this->alerts($rows, $sections, $late), 'at' => now()->format('h:i A')];
+        return ['rows' => $rows, 'count' => $count, 'sections' => $sections, 'checks' => $this->checks($staff), 'handovers' => $this->waitingHandovers(), 'alerts' => $this->alerts($rows, $sections, $late), 'help' => $help, 'at' => now()->format('h:i A')];
     }
 
     /** Work that staff want to give to somebody else, until the manager answers. */
@@ -722,6 +728,83 @@ class ProductionPerformance
         return $n % 2 ? $values[intdiv($n, 2)] : ($values[$n / 2 - 1] + $values[$n / 2]) / 2;
     }
 
+    /**
+     * How long the section work of open jobs should take, learned from earlier finished work on the same
+     * product in the same section (median minutes per piece × quantity, similar sizes only), otherwise the
+     * planned time. Also how fast each person was on it: below 1 is faster than usual.
+     *
+     * @param  array  $pairs  [[job id, stage], ...]
+     * @return array "job id|stage" => minutes, basis, jobs, people (user id => ratio)
+     */
+    public function estimates(array $pairs): array
+    {
+        if (! $pairs) {
+            return [];
+        }
+        $jobs = $this->products(array_values(array_unique(array_column($pairs, 0))));
+        $since = now()->subDays(self::HISTORY_DAYS)->toDateTimeString();
+        $names = [];
+        $titles = [];
+        foreach ($jobs as $job) {
+            $names = array_merge($names, $job['names']);
+            $titles = $job['names'] ? $titles : array_merge($titles, [$job['title']]);
+        }
+        $pastIds = ProductionJobItem::whereIn('name', array_values(array_unique($names)))->distinct()->pluck('job_id')
+            ->concat($titles ? ProductionJob::whereIn('title', array_values(array_unique($titles)))->where('created_at', '>=', $since)->pluck('id') : [])
+            ->unique()->values()->all();
+        $past = ProductionJobStage::with('sessions')->whereIn('job_id', $pastIds)->whereIn('stage', array_values(array_unique(array_column($pairs, 1))))
+            ->whereNotNull('task_ended_at')->where('task_ended_at', '>=', $since)->where('is_rework', 0)->get();
+        $pastJobs = $this->products($past->pluck('job_id')->unique()->all());
+        $double = $this->doubleCounted($past->pluck('id')->values()->all());
+        $history = [];
+        foreach ($past as $row) {
+            $job = $pastJobs[$row->job_id] ?? null;
+            $minutes = (int) round($row->task_duration - ($double[$row->id] ?? 0));
+            if ($job && ! $job['split'] && $minutes >= 1 && ($row->sessions->isNotEmpty() || $minutes <= self::LONGEST_HOURS * 60)) {
+                $history[$row->stage.'|'.$job['key']][] = ['per' => $minutes / $job['qty'], 'qty' => $job['qty'], 'users' => $row->sessions->pluck('user_id')->unique()->all()];
+            }
+        }
+        $planned = $this->plannedMinutes(collect(array_map(fn ($p) => (object) ['job_id' => $p[0]], $pairs)));
+        $out = [];
+        foreach ($pairs as [$jobId, $stage]) {
+            $job = $jobs[$jobId] ?? null;
+            $result = ['minutes' => null, 'basis' => 'No earlier work and no planned time', 'jobs' => 0, 'people' => []];
+            if ($job) {
+                $same = array_values(array_filter($history[$stage.'|'.$job['key']] ?? [], fn ($h) => $h['qty'] >= $job['qty'] / 2 && $h['qty'] <= $job['qty'] * 2));
+                if (count($same) >= self::MIN_HISTORY) {
+                    $usual = self::median(array_column($same, 'per'));
+                    $result = ['minutes' => (int) max(1, round($usual * $job['qty'])), 'basis' => count($same).' earlier jobs of the same product', 'jobs' => count($same), 'people' => []];
+                    $ratios = [];
+                    foreach ($same as $h) {
+                        foreach ($h['users'] as $userId) {
+                            $ratios[$userId][] = $h['per'] / max(0.0001, $usual);
+                        }
+                    }
+                    foreach ($ratios as $userId => $list) {
+                        $result['people'][$userId] = round(self::median($list), 2);
+                    }
+                } elseif (! empty($planned[$jobId.'|'.$stage])) {
+                    $result = ['minutes' => (int) $planned[$jobId.'|'.$stage], 'basis' => 'Planned time of the job', 'jobs' => 0, 'people' => []];
+                }
+            }
+            $out[$jobId.'|'.$stage] = $result;
+        }
+
+        return $out;
+    }
+
+    /** Minutes already worked on the section work of these stage records. */
+    public function workedOn(array $stageIds): array
+    {
+        $out = [];
+        $now = now()->getTimestamp();
+        foreach (ProductionWorkSession::whereIn('stage_id', $stageIds)->get() as $s) {
+            $out[$s->stage_id] = ($out[$s->stage_id] ?? 0) + max(0, (($s->ended_at ? $s->ended_at->getTimestamp() : $now) - $s->started_at->getTimestamp()) / 60);
+        }
+
+        return $out;
+    }
+
     // ── Work and score ───────────────────────────────────────────────────────
 
     /** Everything each person did between two dates, with the detail lists. */
@@ -758,6 +841,7 @@ class ProductionPerformance
             }
         }
 
+        $left = (new WorkLeftovers($this->businessId))->counts($ids, date('Y-m-d', $start), date('Y-m-d', $end - 1));
         $out = [];
         foreach ($staff as $person) {
             $id = $person['id'];
@@ -857,6 +941,7 @@ class ProductionPerformance
                 'todos_done' => $done, 'overdue' => $overdue, 'people' => $people, 'people_count' => $mine->count(),
                 'speed' => $system, 'speed_count' => count($speedStars), 'quality' => $quality, 'rated' => $people !== null || $system !== null,
                 'faults' => $sentBack->count(), 'loss' => (float) $sentBack->sum('loss_amount'),
+                'left' => $left[$id]['left'] ?? 0, 'left_silent' => $left[$id]['silent'] ?? 0, 'left_reasons' => $left[$id]['reasons'] ?? [],
                 'days' => $days, 'work' => $work, 'todos' => $todos, 'ratings' => $mine, 'reworks' => $sentBack,
             ];
         }
@@ -872,7 +957,7 @@ class ProductionPerformance
 
     /**
      * Rank by work done and how well it was done.
-     * Score = work compared with the person who did the most × average rating ÷ 5 × 100, less points for mistakes and overdue to-dos.
+     * Score = work compared with the person who did the most × average rating ÷ 5 × 100, less points for mistakes, overdue to-dos and work left without saying.
      */
     public function ranking(Carbon $from, Carbon $to): array
     {
@@ -880,7 +965,7 @@ class ProductionPerformance
         $most = max(array_merge([1], array_column($rows, 'credit')));
         foreach ($rows as $id => $row) {
             $base = 100 * $row['credit'] / $most * $row['quality'] / 5;
-            $lost = self::REWORK_POINTS * $row['faults'] + self::OVERDUE_POINTS * $row['overdue'];
+            $lost = self::REWORK_POINTS * $row['faults'] + self::OVERDUE_POINTS * $row['overdue'] + WorkLeftovers::SILENT_POINTS * $row['left_silent'];
             $rows[$id]['work_percent'] = (int) round(100 * $row['credit'] / $most);
             $rows[$id]['lost'] = $lost;
             $rows[$id]['score'] = (int) round(max(0, $base - $lost));

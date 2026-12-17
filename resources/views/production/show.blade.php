@@ -211,6 +211,15 @@ body.theme-admin-pro .pjob-mat-qty-input {
                     {{ $job->customer_phone }}
                     @endif
                 </div>
+                @php
+                    try { $trackLink = \App\Services\CustomerTracking::link($job); } catch (\Throwable $e) { $trackLink = null; }
+                @endphp
+                @if($trackLink)
+                <div style="margin-top:6px;font-size:12px;">
+                    <button type="button" style="border:0;background:none;padding:0;color:inherit;text-decoration:underline;font-weight:700;opacity:.9;"
+                        onclick="navigator.clipboard && navigator.clipboard.writeText({{ json_encode($trackLink) }}).then(function () { alert('Customer tracking link copied. Paste it in WhatsApp.'); }, function () { prompt('Copy this link', {{ json_encode($trackLink) }}); })">Copy customer tracking link</button>
+                </div>
+                @endif
             </div>
             <div class="pjob-actions">
                 <div class="pjob-stage-badge">
@@ -581,6 +590,12 @@ body.theme-admin-pro .pjob-mat-qty-input {
                             <div style="flex:1;min-width:0;">
                                 <div class="pjob-mat-name">{{ $mat->material->name ?? '—' }} <small style="font-weight:400;color:#4b5563;">{{ $stages[$mat->stage] ?? '' }}</small></div>
                                 <div class="pjob-mat-qty">{{ $mat->quantity }} {{ $mat->material->unit?->abbreviation }} × Rs {{ number_format($mat->unit_price, 2) }}</div>
+                                @if((float) ($mat->waste_quantity ?? 0) > 0)
+                                <div style="font-size:12px;color:#b91c1c;font-weight:700;">Wasted {{ rtrim(rtrim(number_format($mat->waste_quantity, 3), '0'), '.') }} {{ $mat->material->unit?->abbreviation }}{{ $mat->waste_reason ? ': '.$mat->waste_reason : '' }}</div>
+                                @endif
+                                @if($job->current_stage !== 'completed' || $isProductionManager)
+                                <button type="button" style="border:0;background:none;padding:2px 0;color:#1d4ed8;font-size:12px;font-weight:700;" onclick="markWaste({{ $mat->id }}, {{ (float) $mat->quantity }}, {{ (float) ($mat->waste_quantity ?? 0) }})">{{ (float) ($mat->waste_quantity ?? 0) > 0 ? 'Change waste' : 'Some was wasted' }}</button>
+                                @endif
                             </div>
                             <span class="pjob-mat-sub">Rs {{ number_format($mat->subtotal, 2) }}</span>
                             @if($isProductionManager && $job->current_stage !== 'completed')
@@ -1098,6 +1113,21 @@ async function addMaterial() {
     } else {
         showToast(d.message || 'Failed.', true);
     }
+}
+
+/** Part of the material used was spoilt: write how much and why. Stock does not change, it was used. */
+async function markWaste(id, used, now) {
+    const qty = prompt('How much of the ' + used + ' was wasted? (0 = none)', now || '');
+    if (qty === null) { return; }
+    const reason = Number(qty) > 0 ? prompt('Why was it wasted?', '') : '';
+    if (reason === null) { return; }
+    const res = await fetch(MAT_REMOVE_BASE + '/' + id + '/waste', {
+        method: 'POST',
+        headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ waste_quantity: qty, waste_reason: reason })
+    }).then(r => r.json()).catch(() => ({ success: false, message: 'No connection. Try again.' }));
+    if (!res.success) { alert(res.message || (res.errors ? Object.values(res.errors)[0][0] : 'Could not save.')); return; }
+    location.reload();
 }
 
 async function removeMaterial(id, btn) {

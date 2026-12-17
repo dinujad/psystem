@@ -114,6 +114,35 @@
             <span><b>Summary of the day in the evening</b><small>One WhatsApp message to the managers after 7 PM: for every person the work, breaks, free time, time in the system, jobs and to-dos finished.</small></span></label>
         <label><input type="checkbox" name="todo_messages" value="1" @checked($settings['todo_messages'])>
             <span><b>To-do messages</b><small>To the employee when the time is nearly over, when it is time to start and when a to-do is late. To the person who gave the to-do when it is finished or late.</small></span></label>
+        <label><input type="checkbox" name="weekly_report" value="1" @checked($settings['weekly_report'])>
+            <span><b>Week report every Monday morning</b><small>The best three, work, free time, jobs, mistakes, OT, deletes and discounts of the last 7 days, compared with the week before.</small></span></label>
+        <label><input type="checkbox" name="alert_unfinished" value="1" @checked($settings['alert_unfinished'])>
+            <span><b>Tell when somebody goes home with work not finished</b><small>Before Out, staff say what happens to each job and to-do. Going without saying, or blocked work, is sent to you. Nothing is closed.</small></span></label>
+        <label><input type="checkbox" name="alert_sensitive" value="1" @checked($settings['alert_sensitive'])>
+            <span><b>Tell at once about deletes, refunds and stock adjustments</b><small>Price changes, discounts and logins are written in Production Performance → Watch.</small></span></label>
+        <label><input type="checkbox" name="alert_deadline" value="1" @checked($settings['alert_deadline'])>
+            <span><b>Warn about jobs that will miss the due date</b><small>From the usual time of each section, learned from earlier jobs of the same product.</small></span></label>
+        <label><input type="checkbox" name="alert_urgent" value="1" @checked($settings['alert_urgent'])>
+            <span><b>Warn when an urgent job has nobody on it for an hour</b></span></label>
+        <label><input type="checkbox" name="ot_approval" value="1" @checked($settings['ot_approval'])>
+            <span><b>OT needs approval</b><small>Salary counts only the OT you approve in Production Performance → OT. It starts from the day you switch it on{{ $settings['ot_approval_from'] ? ' (on since '.date('d M Y', strtotime($settings['ot_approval_from'])).')' : '' }}, so earlier OT does not change.</small></span></label>
+        <label><input type="checkbox" name="track_link" value="1" @checked($settings['track_link'])>
+            <span><b>Tracking link for the customer</b><small>The message when the job starts has a link where the customer sees the section the job is in. No prices or staff names.</small></span></label>
+        <label><input type="checkbox" name="notify_delay" value="1" @checked($settings['notify_delay'])>
+            <span><b>Tell the customer when the job is late</b><small>One WhatsApp message the day after the due date, with the tracking link.</small></span></label>
+        <div class="pm-numbers">
+            <b>Alerts to the managers</b> <small>(0 = off)</small>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:8px;">
+                <label style="font-weight:400;">Free for (minutes)<input type="number" name="alert_free" min="0" max="600" class="form-control" value="{{ $settings['alert_free'] }}"></label>
+                <label style="font-weight:400;">Idle in the system for (minutes)<input type="number" name="alert_idle" min="0" max="600" class="form-control" value="{{ $settings['alert_idle'] }}"></label>
+                <label style="font-weight:400;">Section work longer than usual by (%)<input type="number" name="alert_over" min="0" max="1000" class="form-control" value="{{ $settings['alert_over'] }}"></label>
+                <label style="font-weight:400;">Help not answered in (minutes)<input type="number" name="alert_help" min="0" max="600" class="form-control" value="{{ $settings['alert_help'] }}"></label>
+                <label style="font-weight:400;">Timer on after the shift, nothing done for (minutes)<input type="number" name="alert_quiet" min="0" max="600" class="form-control" value="{{ $settings['alert_quiet'] }}"></label>
+                <label style="font-weight:400;">Many discounts: this many in a day<input type="number" name="many_discounts" min="0" max="1000" class="form-control" value="{{ $settings['many_discounts'] }}"></label>
+                <label style="font-weight:400;">Night starts at (hour, 0–23)<input type="number" name="night_from" min="0" max="23" class="form-control" value="{{ $settings['night_from'] }}"></label>
+                <label style="font-weight:400;">Night ends at (hour, 0–23)<input type="number" name="night_to" min="0" max="23" class="form-control" value="{{ $settings['night_to'] }}"></label>
+            </div>
+        </div>
         <div class="pm-numbers">
             <label for="managerNumbers"><b>WhatsApp numbers of the Production Manager</b></label>
             <input type="text" id="managerNumbers" name="manager_numbers" class="form-control" maxlength="300" value="{{ old('manager_numbers', $settings['manager_numbers']) }}" placeholder="0771234567, 0717654321">

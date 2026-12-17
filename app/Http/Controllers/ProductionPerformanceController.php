@@ -11,6 +11,15 @@ use App\ProductionJobAssignment;
 use App\ProductionJobStage;
 use App\ProductionWorkSession;
 use App\Services\EmployeeTodoNotifier;
+use App\Services\HelpRequests;
+use App\Services\Overtime;
+use App\Services\OwnerReports;
+use App\Services\SensitiveActions;
+use App\Services\WorkLeftovers;
+use App\Services\WorkPlanner;
+use App\Services\WorkWatch;
+use App\WorkLeftover;
+use Illuminate\Support\Facades\Schema;
 use App\Services\EmployeeTodoPerformance;
 use App\Services\ProductionFlow;
 use App\Services\ProductionPerformance;
@@ -35,19 +44,73 @@ class ProductionPerformanceController extends Controller
     /** How often a to-do comes back, and on which days. */
     public const REPEATS = ['week' => 'Every week on this day', 'workdays' => 'Every day, Monday to Saturday', 'daily' => 'Every day, Sunday too'];
 
+    public const TABS = [
+        'live' => 'Now', 'ranking' => 'Ranking', 'scorecard' => 'Scorecard', 'employees' => 'Employee reports', 'workload' => 'Workload and skills',
+        'unfinished' => 'Left unfinished', 'ot' => 'OT', 'alerts' => 'Alerts and help', 'watch' => 'Watch', 'system' => 'System use',
+        'machines' => 'Machines', 'profit' => 'Job profit', 'breaks' => 'Breaks', 'handovers' => 'Work given to others', 'times' => 'Correct times', 'ratings' => 'Final ratings',
+    ];
+
     private const PERIODS = ['today' => 'Today', 'week' => 'This week', 'last_week' => 'Last week', 'month' => 'This month', 'last_month' => 'Last month', 'custom' => 'Other dates'];
 
     public function index(Request $request)
     {
         $this->checkMonitor();
-        $tab = in_array($request->get('tab'), ['live', 'ranking', 'employees', 'system', 'breaks', 'handovers', 'times', 'ratings'], true) ? $request->get('tab') : 'live';
+        $tab = array_key_exists((string) $request->get('tab'), self::TABS) ? $request->get('tab') : 'live';
         $performance = $this->performance();
         [$period, $from, $to] = $this->period($request);
         $data = [
             'tab' => $tab, 'periods' => self::PERIODS, 'period' => $period, 'from' => $from, 'to' => $to,
             'staff' => $performance->staff(), 'categories' => $this->categories(), 'isProductionManager' => $this->isProductionManager(),
-            'waitingCount' => ProductionFlow::unratedJobs()->count(),
+            'waitingCount' => ProductionFlow::unratedJobs()->count(), 'tabs' => self::TABS,
         ];
+        $businessId = (int) session('user.business_id');
+        $data['counts'] = [
+            'unfinished' => WorkLeftovers::ready() ? WorkLeftover::where('business_id', $businessId)->where('status', 'open')->count() : 0,
+            'help' => Schema::hasTable('help_requests') ? \App\HelpRequest::where('business_id', $businessId)->where('status', 'open')->count() : 0,
+        ];
+        if ($tab === 'unfinished') {
+            $data['leftovers'] = (new WorkLeftovers($businessId))->board();
+        }
+        if ($tab === 'ot') {
+            $data['ot'] = (new Overtime())->board($businessId, $from->toDateString(), $to->toDateString());
+            $data['otOn'] = Overtime::approvalOn();
+            $data['otFrom'] = ProductionFlow::settings()['ot_approval_from'];
+        }
+        if ($tab === 'watch') {
+            $kind = array_key_exists((string) $request->get('kind'), SensitiveActions::KINDS) ? $request->get('kind') : null;
+            $who = (int) $request->get('user') ?: null;
+            $watch = new SensitiveActions();
+            $data += [
+                'watchKind' => $kind, 'watchUser' => $who,
+                'actions' => SensitiveActions::ready() ? $watch->list($businessId, $from->toDateString(), $to->toDateString(), $kind, $who) : collect(),
+                'watchTotals' => SensitiveActions::ready() ? $watch->totals($businessId, $from->toDateString(), $to->toDateString()) : [],
+                'suspicious' => SensitiveActions::ready() ? $watch->suspicious($businessId, $from->toDateString(), $to->toDateString()) : [],
+                'names' => User::where('business_id', $businessId)->get()->mapWithKeys(fn ($u) => [$u->id => ProductionJobAssignment::userDisplayName($u)])->all(),
+            ];
+        }
+        if ($tab === 'alerts') {
+            $data['alerts'] = WorkWatch::ready() ? WorkWatch::recent($businessId, 14) : collect();
+            $data['helpOpen'] = Schema::hasTable('help_requests') ? (new HelpRequests($businessId))->open() : collect();
+            $data['settings'] = ProductionFlow::settings();
+        }
+        if ($tab === 'workload') {
+            $planner = new WorkPlanner($businessId);
+            $data += [
+                'workload' => $planner->workload(), 'waitingJobs' => $planner->waitingForPerson(), 'atRisk' => $planner->atRisk(),
+                'skills' => $planner->skills(), 'skillColumns' => $planner->skillColumns(), 'learned' => $planner->learnedTimes(),
+            ];
+        }
+        if ($tab === 'machines') {
+            $data['machines'] = Schema::hasTable('production_machines') ? (new HelpRequests($businessId))->machineReport($from->toDateString(), $to->toDateString()) : [];
+        }
+        if ($tab === 'profit') {
+            $owner = new OwnerReports($businessId);
+            $data['profit'] = $owner->jobProfit($from->toDateString(), $to->toDateString());
+            $data['waste'] = $owner->waste($from->toDateString(), $to->toDateString());
+        }
+        if ($tab === 'scorecard') {
+            $data['cards'] = (new OwnerReports($businessId))->scorecards($from, $to);
+        }
         if ($tab === 'ratings') {
             $data['waitingRatings'] = app(ProductionFlow::class)->waitingForFinalRating((int) auth()->id());
         }
@@ -97,6 +160,14 @@ class ProductionPerformanceController extends Controller
         }
 
         return view('production.performance.index', $data);
+    }
+
+    /** The owner's page for the phone: who is where, sales, jobs and what needs a look. */
+    public function owner()
+    {
+        $this->checkMonitor();
+
+        return view('production.performance.owner', ['o' => (new OwnerReports((int) session('user.business_id')))->phone()]);
     }
 
     /** The live board again, for the page and for the home dashboard. */
@@ -151,6 +222,9 @@ class ProductionPerformanceController extends Controller
                 ->filter(fn ($i) => app(EmployeeTodoPerformance::class)->canUndo($i))->values()->all(),
             'myTodos' => array_merge($todos['overdue'] ?? [], $todos['due'] ?? []), 'myLater' => count($todos['later'] ?? []),
             'myPlace' => ($place['rows'][$userId]['rank'] ?? null) ? $place['rows'][$userId] + ['of' => $place['of']] : null,
+            // Work left on an earlier day, first thing in the morning.
+            'myLeft' => WorkLeftovers::ready() ? (new WorkLeftovers($businessId))->fromBefore($userId) : collect(),
+            'myHelp' => Schema::hasTable('help_requests') ? \App\HelpRequest::where('user_id', $userId)->where('status', 'open')->get() : collect(),
         ];
     }
 

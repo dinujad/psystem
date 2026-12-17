@@ -146,6 +146,7 @@
                 </button>
 
                 @include('layouts.partials.break_button')
+                @include('layouts.partials.work_tools')
                 @include('layouts.partials.activity_ping')
                 @if (in_array('pos_sale', $enabled_modules))
                     @can('sell.create')

@@ -187,6 +187,16 @@ class EssentialsUtil extends Util
                 if ($day_early <= 0 && $day_after <= 0) {
                     continue;
                 }
+                // With OT approval on, only what the manager approved counts.
+                $allowed = \App\Services\Overtime::allowedMinutes((int) $user_id, $day_key, $day_early + $day_after);
+                if ($allowed !== null) {
+                    $part = $allowed / ($day_early + $day_after);
+                    $day_early = (int) round($day_early * $part);
+                    $day_after = $allowed - $day_early;
+                    if ($allowed <= 0) {
+                        continue;
+                    }
+                }
 
                 $minutes['early'] += $day_early;
                 $minutes['after'] += $day_after;
@@ -202,6 +212,13 @@ class EssentialsUtil extends Util
                 $day_full = $clock_out->gt($clock_in) ? $clock_in->diffInMinutes($clock_out) : 0;
                 if ($day_full <= 0) {
                     continue;
+                }
+                $allowed = \App\Services\Overtime::allowedMinutes((int) $user_id, $day_key, $day_full);
+                if ($allowed !== null) {
+                    $day_full = $allowed;
+                    if ($day_full <= 0) {
+                        continue;
+                    }
                 }
 
                 $minutes[$dayType] += $day_full;
