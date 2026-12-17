@@ -47,7 +47,7 @@ class ProductionFlow
         'notify_ready' => true,
         'notify_out' => true,
         'todo_messages' => true,
-        'remind_jobs' => true,
+        'remind_jobs' => true, 'day_summary' => true,
         'manager_numbers' => '',
     ];
 

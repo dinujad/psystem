@@ -23,6 +23,10 @@
 .pp-state::before { content:''; width:8px; height:8px; border-radius:50%; background:#9ca3af; }
 .pp-state.working { background:#e8f1fc; color:#174a87; } .pp-state.working::before { background:#2a78d6; }
 .pp-state.free { background:#fef3c7; color:#78350f; } .pp-state.free::before { background:#d97706; }
+.pp-state.system { background:#dcfce7; color:#14532d; } .pp-state.system::before { background:#16a34a; }
+.pp-sys span { display:block; font-weight:600; color:#111827; } .pp-sys small { display:block; color:#4b5563; font-size:12px; }
+.pp-sys.active span::before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; background:#16a34a; margin-right:6px; }
+.pp-sys.idle span::before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; background:#d97706; margin-right:6px; }
 .pp-state.break { background:#ede9fe; color:#4c1d95; } .pp-state.break::before { background:#7c3aed; }
 .pp-sort { border:0; background:none; padding:0; font:inherit; color:inherit; cursor:pointer; } .pp-sort:hover { color:#1d4ed8; } th[aria-sort=descending] .pp-sort::after { content:' ↓'; } th[aria-sort=ascending] .pp-sort::after { content:' ↑'; }
 .pp-btn { border:1px solid #d1d5db; background:#fff; color:#1f2937; border-radius:8px; padding:7px 13px; font-size:13px; font-weight:700; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
@@ -31,7 +35,7 @@
 .pp-btn.main:hover { background:#1e40af; color:#fff; }
 .pp-strip { position:relative; height:18px; min-width:200px; background:#f9fafb; border-radius:4px; overflow:hidden; }
 .pp-strip i { position:absolute; top:0; bottom:0; border-right:1px solid #fff; box-sizing:border-box; }
-.pp-job { background:#2a78d6; } .pp-todo { background:#eb6834; } .pp-free { background:#d1d5db; } .pp-break { background:repeating-linear-gradient(45deg,#a78bfa,#a78bfa 3px,#ddd6fe 3px,#ddd6fe 6px); }
+.pp-job { background:#2a78d6; } .pp-todo { background:#eb6834; } .pp-free { background:#d1d5db; } .pp-system { background:#4ade80; } .pp-break { background:repeating-linear-gradient(45deg,#a78bfa,#a78bfa 3px,#ddd6fe 3px,#ddd6fe 6px); }
 .pp-legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; color:#4b5563; margin:8px 0 0; }
 .pp-legend i { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:5px; vertical-align:-2px; }
 .pp-stars { color:#b45309; letter-spacing:1px; white-space:nowrap; } .pp-stars em { color:#d1d5db; font-style:normal; }

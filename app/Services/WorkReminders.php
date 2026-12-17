@@ -44,7 +44,42 @@ class WorkReminders
         if ($settings['remind_jobs'] && (int) now()->format('G') >= 8 && (int) now()->format('G') < 12 && Cache::add($key, 1, 86400)) {
             $this->jobDigest();
         }
+        $key = 'production_day_summary_'.now()->toDateString();
+        if ($settings['day_summary'] && (int) now()->format('G') >= 19 && (int) now()->format('G') < 23 && Cache::add($key, 1, 86400)) {
+            $this->daySummary($first ? (int) $first->id : 1);
+        }
+        if (Cache::add('system_activity_pruned_'.now()->toDateString(), 1, 86400)) {
+            SystemActivity::prune();
+        }
         date_default_timezone_set($zone);
+    }
+
+    /** The day of every person in one message to the managers. */
+    public function daySummary(int $businessId): void
+    {
+        $rows = array_filter((new ProductionPerformance($businessId))->ranking(now()->copy()->startOfDay(), now()->copy()->startOfDay()), fn ($row) => $row['attended'] > 0);
+        if (! $rows) {
+            return;
+        }
+        uasort($rows, fn ($a, $b) => [$b['worked'] + $b['system'], $a['name']] <=> [$a['worked'] + $a['system'], $b['name']]);
+        $d = fn ($m) => \App\ProductionJobStage::duration((int) $m);
+        $lines = ['📊 *The day of the team, '.now()->format('D d M').'*'];
+        foreach ($rows as $row) {
+            $lines[] = '';
+            $lines[] = '*'.$row['name'].'*';
+            $lines[] = 'Work '.$d($row['worked']).', in the system '.$d($row['system']).', break '.$d($row['break']).', free '.$d($row['free']);
+            $done = array_filter([
+                $row['jobs_done'] ? $row['jobs_done'].' '.($row['jobs_done'] === 1 ? 'job' : 'jobs').' finished' : '',
+                $row['todos_done'] ? $row['todos_done'].' '.($row['todos_done'] === 1 ? 'to-do' : 'to-dos').' finished' : '',
+                $row['overdue'] ? $row['overdue'].' overdue' : '',
+            ]);
+            if ($done) {
+                $lines[] = implode(', ', $done);
+            }
+        }
+        $lines[] = '';
+        $lines[] = route('production.performance', ['tab' => 'ranking', 'period' => 'today']);
+        $this->production->tellManagers(implode("\n", $lines));
     }
 
     public function todoMessages(int $businessId): void

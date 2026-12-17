@@ -254,6 +254,7 @@ class ProductionWorkflowController extends Controller
             'notify_out' => $request->boolean('notify_out'),
             'todo_messages' => $request->boolean('todo_messages'),
             'remind_jobs' => $request->boolean('remind_jobs'),
+            'day_summary' => $request->boolean('day_summary'),
             'manager_numbers' => (string) ($data['manager_numbers'] ?? ''),
         ]);
 

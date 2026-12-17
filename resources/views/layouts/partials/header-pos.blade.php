@@ -237,3 +237,5 @@
 <div class="modal fade" id="service_staff_modal" tabindex="-1" role="dialog"
     aria-labelledby="gridSystemModalLabel">
 </div>
+
+@include('layouts.partials.activity_ping')

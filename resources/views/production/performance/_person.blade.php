@@ -15,6 +15,7 @@
     <div class="pp-tile"><b>{{ $dur($person['attended']) }}</b><span>At work, {{ $person['day_count'] }} {{ $person['day_count'] === 1 ? 'day' : 'days' }}</span></div>
     <div class="pp-tile"><b>{{ $dur($person['job']) }}</b><span>Production</span></div>
     <div class="pp-tile"><b>{{ $dur($person['todo']) }}</b><span>To-dos</span></div>
+    <div class="pp-tile"><b>{{ $dur($person['system']) }}</b><span>In the system, not on a job or to-do</span></div>
     <div class="pp-tile"><b>{{ $dur($person['break']) }}</b><span>Breaks{{ ! empty($personBreaks['count']) ? ', '.$personBreaks['count'].' times' : '' }}</span></div>
     <div class="pp-tile"><b>{{ $dur($person['free']) }}</b><span>Free, {{ $person['attended'] ? 100 - $person['busy'] : 0 }}% of the time</span></div>
     <div class="pp-tile"><b>{{ $person['jobs_done'] }}</b><span>Jobs finished</span></div>
@@ -31,7 +32,7 @@
     @if($person['days'])
     <div class="pp-scroll">
     <table class="pp-table">
-        <thead><tr><th>Day</th><th style="min-width:260px;width:45%;">{{ $open % 12 ?: 12 }} {{ $open < 12 ? 'AM' : 'PM' }} to {{ $close % 12 ?: 12 }} {{ $close % 24 < 12 ? 'AM' : 'PM' }}</th><th>In</th><th>Out</th><th class="num">Production</th><th class="num">To-do</th><th class="num">Break</th><th class="num">Free</th></tr></thead>
+        <thead><tr><th>Day</th><th style="min-width:260px;width:45%;">{{ $open % 12 ?: 12 }} {{ $open < 12 ? 'AM' : 'PM' }} to {{ $close % 12 ?: 12 }} {{ $close % 24 < 12 ? 'AM' : 'PM' }}</th><th>In</th><th>Out</th><th class="num">Production</th><th class="num">To-do</th><th class="num">System</th><th class="num">Break</th><th class="num">Free</th></tr></thead>
         <tbody>
         @foreach($person['days'] as $date => $d)
             <tr>
@@ -41,14 +42,15 @@
                 <td style="white-space:nowrap;">{{ now()->getTimestamp() - $d['out'] < 90 ? 'Still here' : date('h:i A', $d['out']) }}</td>
                 <td class="num">{{ $dur($d['job'] / 60) }}</td>
                 <td class="num">{{ $dur($d['todo'] / 60) }}</td>
+                <td class="num">{{ $dur($d['system'] / 60) }}</td>
                 <td class="num">{{ $dur($d['break'] / 60) }}</td>
-                <td class="num">{{ $dur($d['free'] / 60) }}@if(empty($own))<br><a href="{{ route('production.performance', ['tab' => 'times', 'user' => $person['id'], 'date' => $date]) }}"><small>Correct</small></a>@endif</td>
+                <td class="num">{{ $dur($d['free'] / 60) }}@if(empty($own))<br><a href="{{ route('production.performance', ['tab' => 'times', 'user' => $person['id'], 'date' => $date]) }}"><small>Correct</small></a> <a href="{{ route('production.performance', ['tab' => 'system', 'user' => $person['id'], 'date' => $date]) }}"><small>What was done</small></a>@endif</td>
             </tr>
         @endforeach
         </tbody>
     </table>
     </div>
-    <div class="pp-legend"><span><i class="pp-job"></i>Production</span><span><i class="pp-todo"></i>To-do</span><span><i class="pp-break"></i>Break</span><span><i class="pp-free"></i>Free</span></div>
+    <div class="pp-legend"><span><i class="pp-job"></i>Production</span><span><i class="pp-todo"></i>To-do</span><span><i class="pp-system"></i>In the system</span><span><i class="pp-break"></i>Break</span><span><i class="pp-free"></i>Free</span></div>
     @else
     <div class="pp-empty">No attendance or work in this period.</div>
     @endif

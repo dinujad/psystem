@@ -8,6 +8,7 @@
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
         <span class="pp-state working">On work {{ $team['count']['working'] }}</span>
         <span class="pp-state free">Free {{ $team['count']['free'] }}</span>
+        <span class="pp-state system">In the system {{ $team['count']['system'] }}</span>
         <span class="pp-state break">On break {{ $team['count']['break'] }}</span>
         <span class="pp-state">Not here {{ $team['count']['left'] + $team['count']['leave'] + $team['count']['out'] }}</span>
     </div>
@@ -35,7 +36,15 @@
             @endif
         </div>
         <div>
+            @if($byState('system'))
+            <b style="display:block;">In the system</b>
+            @foreach($byState('system') as $r)
+            <div style="padding:8px 0;border-top:1px solid #f0f1f3;">{{ $r['name'] }} <small class="pp-dim">{{ $r['system']['page'] }}</small></div>
+            @endforeach
+            <b style="display:block;margin-top:12px;">On work</b>
+            @else
             <b>On work</b>
+            @endif
             @forelse(array_slice($byState('working'), 0, 8) as $r)
             <div style="padding:8px 0;border-top:1px solid #f0f1f3;">{{ $r['name'] }} <small class="pp-dim">{{ $dur($r['minutes']) }}</small><br><small class="pp-dim">{{ implode(', ', array_column($r['doing'], 'label')) }}</small></div>
             @empty

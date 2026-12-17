@@ -10,7 +10,7 @@
     <h1>Production Performance</h1>
     <p class="pp-sub">Who is working, who is free and how well everybody works.</p>
     <nav class="pp-tabs">
-        @foreach(['live' => 'Now', 'ranking' => 'Ranking', 'employees' => 'Employee reports', 'breaks' => 'Breaks', 'handovers' => 'Work given to others', 'times' => 'Correct times', 'ratings' => 'Final ratings'] as $key => $label)
+        @foreach(['live' => 'Now', 'ranking' => 'Ranking', 'employees' => 'Employee reports', 'system' => 'System use', 'breaks' => 'Breaks', 'handovers' => 'Work given to others', 'times' => 'Correct times', 'ratings' => 'Final ratings'] as $key => $label)
         <a href="{{ route('production.performance', ['tab' => $key]) }}" class="{{ $tab === $key ? 'on' : '' }}">{{ $label }}{{ $key === 'ratings' && $waitingCount ? ' ('.$waitingCount.')' : '' }}</a>
         @endforeach
     </nav>
@@ -37,12 +37,12 @@
     @else
     <div class="pp-card pp-scroll">
         <table class="pp-table">
-            <thead><tr><th>Employee</th><th class="num">At work</th><th class="num">Production</th><th class="num">To-do</th><th class="num">Break</th><th class="num">Free</th><th class="num">Busy</th><th></th></tr></thead>
+            <thead><tr><th>Employee</th><th class="num">At work</th><th class="num">Production</th><th class="num">To-do</th><th class="num">System</th><th class="num">Break</th><th class="num">Free</th><th class="num">Busy</th><th></th></tr></thead>
             <tbody>
             @foreach($rows as $id => $r)
                 <tr>
                     <td><b>{{ $r['name'] }}</b><br><small>{{ $r['sections'] ?: 'Office' }}</small></td>
-                    @foreach(['attended', 'job', 'todo', 'break', 'free'] as $k)
+                    @foreach(['attended', 'job', 'todo', 'system', 'break', 'free'] as $k)
                     <td class="num">{{ \App\ProductionJobStage::duration($r[$k]) }}</td>
                     @endforeach
                     <td class="num">{{ $r['busy'] }}%</td>
@@ -53,7 +53,7 @@
         </table>
     </div>
     @endif
-    @elseif($tab === 'breaks' || $tab === 'handovers' || $tab === 'times')
+    @elseif($tab === 'breaks' || $tab === 'handovers' || $tab === 'times' || $tab === 'system')
     @include('production.performance._'.$tab)
     @else
     <div class="pp-card">
@@ -75,6 +75,21 @@
 @endsection
 
 @section('javascript')
+<script>
+// Any table with the class pp-sortable: press a heading to sort by it.
+document.addEventListener('click', function (e) {
+    var b = e.target.closest('.pp-sortable .pp-sort');
+    if (!b) { return; }
+    var th = b.parentNode, table = th.closest('table'), i = th.cellIndex, body = table.tBodies[0], now = th.getAttribute('aria-sort');
+    var text = isNaN(parseFloat(body.rows[0] ? body.rows[0].cells[i].dataset.v : '')), down = now === 'none' ? !text : now === 'ascending';
+    table.querySelectorAll('th').forEach(function (h) { h.setAttribute('aria-sort', 'none'); });
+    th.setAttribute('aria-sort', down ? 'descending' : 'ascending');
+    Array.prototype.slice.call(body.rows).sort(function (x, y) {
+        var a = x.cells[i].dataset.v, c = y.cells[i].dataset.v;
+        return (text ? a.localeCompare(c) : a - c) * (down ? -1 : 1);
+    }).forEach(function (r) { body.appendChild(r); });
+});
+</script>
 @if($tab === 'live')
 <script>Assign.live('ppLive', {!! json_encode(route('production.performance.live'), JSON_HEX_TAG) !!});</script>
 @endif

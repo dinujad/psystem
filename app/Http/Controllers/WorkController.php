@@ -40,6 +40,14 @@ class WorkController extends Controller
         return response()->json(['success' => true, 'message' => 'Break ended.'.($goOn ? ' Going on with '.implode(', ', $goOn).'.' : '')]);
     }
 
+    /** Once a minute from every open page: still here, and was the mouse or the keyboard used. */
+    public function ping(Request $request)
+    {
+        app(\App\Services\SystemActivity::class)->ping((int) auth()->id(), $this->businessId(), $request->boolean('active'));
+
+        return response()->json(['success' => true]);
+    }
+
     // ── Giving work to somebody else ─────────────────────────────────────────
 
     public function handoverOptions(Request $request)

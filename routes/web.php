@@ -799,6 +799,7 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
     Route::prefix('work')->name('work.')->controller(\App\Http\Controllers\WorkController::class)->group(function () {
         Route::post('/break/start', 'startBreak')->name('break.start');
         Route::post('/break/end', 'endBreak')->name('break.end');
+        Route::post('/ping', 'ping')->name('ping');
         Route::get('/handover', 'handoverOptions')->name('handover.options');
         Route::post('/handover', 'handover')->name('handover');
         Route::post('/handover/{handover}/answer', 'answerHandover')->name('handover.answer');

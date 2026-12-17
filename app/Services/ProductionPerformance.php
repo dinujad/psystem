@@ -35,7 +35,7 @@ class ProductionPerformance
     public const MIN_HISTORY = 3;
 
     /** What somebody does now. */
-    public const STATES = ['working' => 'On work', 'free' => 'Free', 'break' => 'On break', 'left' => 'Gone home', 'leave' => 'On leave', 'out' => 'Not in'];
+    public const STATES = ['working' => 'On work', 'system' => 'In the system', 'free' => 'Free', 'break' => 'On break', 'left' => 'Gone home', 'leave' => 'On leave', 'out' => 'Not in'];
 
     private const HISTORY_DAYS = 365;
 
@@ -72,6 +72,8 @@ class ProductionPerformance
                 ->where('clock_in_time', '>=', $since->toDateTimeString())->distinct()->pluck('user_id'))
             ->concat(EmployeeWeeklyPlan::where('business_id', $this->businessId)->where('week_start_date', '>=', $since->toDateString())
                 ->whereHas('items')->distinct()->pluck('employee_id'))
+            ->concat(SystemActivity::ready() ? DB::table('user_presences')->where('business_id', $this->businessId)
+                ->where('last_seen_at', '>=', $since->toDateTimeString())->pluck('user_id') : collect())
             ->unique()->values();
         $sections = ProductionStageEmployee::whereIn('user_id', $ids)->get()->groupBy('user_id');
 
@@ -112,6 +114,7 @@ class ProductionPerformance
         $openTodos = $data['todoSessions']->whereNull('ended_at')->groupBy('user_id');
         $breaks = $data['breaks']->whereNull('ended_at')->keyBy('user_id');
         $plans = $this->openTodos($ids);
+        $system = app(SystemActivity::class)->now($ids);
 
         // Jobs with a name on the section where they are now, and the work there is not finished.
         $named = [];
@@ -149,6 +152,10 @@ class ProductionPerformance
             } elseif ($active) {
                 $state = 'working';
                 $since = min(array_column($active, 'since'));
+            } elseif (($system[$id]['state'] ?? '') === 'active' && $row['status'] !== 'out') {
+                // Not on a job or a to-do, but working in the system: billing, quotations, orders.
+                $state = 'system';
+                $since = max($system[$id]['page_since'] ?: $system[$id]['input'], $day['last_work'] ?: 0);
             } elseif ($row['status'] === 'in') {
                 $state = 'free';
                 $since = max(strtotime($row['clock_in']), $day['last_work']);
@@ -162,16 +169,17 @@ class ProductionPerformance
             $rows[$id] = $person + [
                 'state' => $state, 'since' => $since, 'minutes' => $since ? intdiv($now - $since, 60) : 0, 'doing' => $doing,
                 'in' => $row['clock_in_label'], 'out' => $row['clock_out_label'], 'late' => (int) $row['late_minutes'],
+                'system' => $system[$id] ?? null,
                 'day' => $day, 'waiting_todos' => count($plans[$id]['due'] ?? []), 'jobs_open' => $named[$id] ?? 0, 'overdue' => count($plans[$id]['overdue'] ?? []),
             ];
         }
         uasort($rows, function ($a, $b) {
-            $order = ['free' => 0, 'break' => 1, 'working' => 2, 'left' => 3, 'leave' => 4, 'out' => 5];
+            $order = ['free' => 0, 'break' => 1, 'system' => 2, 'working' => 3, 'left' => 4, 'leave' => 5, 'out' => 6];
 
             return [$order[$a['state']], -$a['minutes'], $a['name']] <=> [$order[$b['state']], -$b['minutes'], $b['name']];
         });
 
-        $count = array_count_values(array_column($rows, 'state')) + ['working' => 0, 'free' => 0, 'break' => 0, 'left' => 0, 'leave' => 0, 'out' => 0];
+        $count = array_count_values(array_column($rows, 'state')) + ['working' => 0, 'system' => 0, 'free' => 0, 'break' => 0, 'left' => 0, 'leave' => 0, 'out' => 0];
         $sections = $this->sections($rows);
 
         return ['rows' => $rows, 'count' => $count, 'sections' => $sections, 'checks' => $this->checks($staff), 'handovers' => $this->waitingHandovers(), 'alerts' => $this->alerts($rows, $sections, $late), 'at' => now()->format('h:i A')];
@@ -300,7 +308,8 @@ class ProductionPerformance
                 $alerts[] = $row['name'].' '.['left' => 'has gone home', 'leave' => 'is on leave', 'out' => 'is not in'][$row['state']].' with '.implode(' and ', $what).' open. Give the work to somebody else if it cannot wait.';
             }
             if ($row['state'] === 'free' && $row['minutes'] >= 60) {
-                $alerts[] = $row['name'].' has been free for '.ProductionJobStage::duration($row['minutes']).'.';
+                $alerts[] = $row['name'].' has been free for '.ProductionJobStage::duration($row['minutes']).'.'
+                    .(($row['system']['state'] ?? '') === 'idle' ? ' The system is open on '.$row['system']['page'].' with nobody using it.' : '');
             }
             if ($row['overdue']) {
                 $alerts[] = $row['name'].' has '.$row['overdue'].' overdue to-do'.($row['overdue'] > 1 ? 's' : '').'.';
@@ -446,6 +455,12 @@ class ProductionPerformance
             $add($break->user_id, $s, $e, 'break', $break->id);
         }
 
+        foreach (app(SystemActivity::class)->spans($ids, $from, $to) as $userId => $list) {
+            foreach ($list as [$s, $e]) {
+                $add($userId, $s, $e, 'system', 0);
+            }
+        }
+
         return [
             'byUser' => $byUser, 'sessions' => $sessions->keyBy('id'), 'todos' => $todos->keyBy('id'), 'todoSessions' => $todoSessions, 'breaks' => $breaks,
             'jobs' => ProductionJob::whereIn('id', $sessions->pluck('job_id')->unique()->all())->get()->keyBy('id'),
@@ -473,7 +488,7 @@ class ProductionPerformance
 
     private function emptyDay(): array
     {
-        return ['in' => null, 'out' => null, 'attended' => 0, 'job' => 0, 'todo' => 0, 'free' => 0, 'break' => 0, 'segments' => [], 'share' => [], 'last_work' => 0];
+        return ['in' => null, 'out' => null, 'attended' => 0, 'job' => 0, 'todo' => 0, 'free' => 0, 'break' => 0, 'system' => 0, 'segments' => [], 'share' => [], 'last_work' => 0];
     }
 
     /**
@@ -503,8 +518,9 @@ class ProductionPerformance
                     continue;
                 }
                 $break = in_array('break', array_column($active, 2), true);
-                $work = $break ? [] : array_filter($active, fn ($x) => $x[2] !== 'in');
-                $kind = $break ? 'break' : (! $work ? 'free' : (in_array('job', array_column($work, 2), true) ? 'job' : 'todo'));
+                $work = $break ? [] : array_filter($active, fn ($x) => $x[2] !== 'in' && $x[2] !== 'system');
+                $kind = $break ? 'break' : ($work ? (in_array('job', array_column($work, 2), true) ? 'job' : 'todo')
+                    : (in_array('system', array_column($active, 2), true) ? 'system' : 'free')); // using the system is not free time
                 foreach ($work as $x) {
                     $key = $x[2].$x[3];
                     $day['share'][$key] = ($day['share'][$key] ?? 0) + ($e - $s) / count($work);
@@ -833,7 +849,7 @@ class ProductionPerformance
 
             $sum = fn ($key) => (int) round(array_sum(array_column($days, $key)) / 60);
             $out[$id] = $person + [
-                'attended' => $sum('attended'), 'job' => $sum('job'), 'todo' => $sum('todo'), 'free' => $sum('free'), 'break' => $sum('break'),
+                'attended' => $sum('attended'), 'job' => $sum('job'), 'todo' => $sum('todo'), 'free' => $sum('free'), 'break' => $sum('break'), 'system' => $sum('system'),
                 'worked' => $sum('job') + $sum('todo'),
                 'busy' => $sum('attended') > $sum('break') ? (int) round(($sum('job') + $sum('todo')) / ($sum('attended') - $sum('break')) * 100) : 0,
                 'day_count' => count($days), 'credit' => $credit / 60,

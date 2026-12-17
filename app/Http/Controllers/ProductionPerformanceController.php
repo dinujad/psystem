@@ -14,6 +14,7 @@ use App\Services\EmployeeTodoNotifier;
 use App\Services\EmployeeTodoPerformance;
 use App\Services\ProductionFlow;
 use App\Services\ProductionPerformance;
+use App\Services\SystemActivity;
 use App\Services\TodoPlanner;
 use App\Services\WorkBreaks;
 use App\Services\WorkTimes;
@@ -39,7 +40,7 @@ class ProductionPerformanceController extends Controller
     public function index(Request $request)
     {
         $this->checkMonitor();
-        $tab = in_array($request->get('tab'), ['live', 'ranking', 'employees', 'breaks', 'handovers', 'times', 'ratings'], true) ? $request->get('tab') : 'live';
+        $tab = in_array($request->get('tab'), ['live', 'ranking', 'employees', 'system', 'breaks', 'handovers', 'times', 'ratings'], true) ? $request->get('tab') : 'live';
         $performance = $this->performance();
         [$period, $from, $to] = $this->period($request);
         $data = [
@@ -58,6 +59,18 @@ class ProductionPerformanceController extends Controller
             $data['handovers'] = WorkHandover::with(['fromUser', 'toUser', 'requester', 'reviewer'])->where('business_id', session('user.business_id'))
                 ->where(fn ($q) => $q->where('status', 'pending')->orWhereBetween('created_at', [$from->toDateString().' 00:00:00', $to->toDateString().' 23:59:59']))
                 ->orderByDesc('id')->limit(300)->get();
+        }
+        if ($tab === 'system') {
+            $ids = $data['staff']->keys()->all();
+            $now = app(SystemActivity::class)->now($ids);
+            $usage = app(SystemActivity::class)->summary($ids, $from, $to);
+            foreach ($usage as $id => $row) {
+                $usage[$id] = $data['staff']->get($id) + $row + ['now' => $now[$id] ?? null];
+            }
+            uasort($usage, fn ($a, $b) => [$b['minutes'], $b['actions'], $a['name']] <=> [$a['minutes'], $a['actions'], $b['name']]);
+            $userId = (int) ($request->get('user') ?: array_key_first($usage));
+            $date = preg_match('/^\d{4}-\d\d-\d\d$/', (string) $request->get('date')) ? $request->get('date') : now()->toDateString();
+            $data += ['usage' => $usage, 'timeUser' => $userId, 'timeDate' => $date, 'timeline' => app(SystemActivity::class)->timeline($userId, $date)];
         }
         if ($tab === 'times') {
             $userId = (int) ($request->get('user') ?: $data['staff']->keys()->first());

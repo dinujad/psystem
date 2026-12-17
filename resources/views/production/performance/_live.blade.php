@@ -13,6 +13,7 @@
 @endphp
 <div class="pp-tiles">
     <div class="pp-tile"><b>{{ $team['count']['working'] }}</b><span>On work now</span></div>
+    <div class="pp-tile"><b>{{ $team['count']['system'] }}</b><span>In the system, not on a job</span></div>
     <div class="pp-tile"><b>{{ $team['count']['free'] }}</b><span>Free now</span></div>
     <div class="pp-tile"><b>{{ $team['count']['break'] }}</b><span>On break now</span></div>
     <div class="pp-tile"><b>{{ $team['count']['left'] }}</b><span>Gone home</span></div>
@@ -52,7 +53,7 @@
     <h2>Everybody now <span class="pp-dim">at {{ $team['at'] }}</span></h2>
     <div class="pp-scroll">
     <table class="pp-table">
-        <thead><tr><th>Employee</th><th>Now</th><th>Doing</th><th style="min-width:220px;">Today, {{ $open % 12 ?: 12 }} {{ $open < 12 ? 'AM' : 'PM' }} to {{ $close % 12 ?: 12 }} {{ $close % 24 < 12 ? 'AM' : 'PM' }}</th><th class="num">Worked</th><th class="num">Break</th><th class="num">Free</th><th class="num">To-dos left</th><th></th></tr></thead>
+        <thead><tr><th>Employee</th><th>Now</th><th>Doing</th><th>In the system</th><th style="min-width:220px;">Today, {{ $open % 12 ?: 12 }} {{ $open < 12 ? 'AM' : 'PM' }} to {{ $close % 12 ?: 12 }} {{ $close % 24 < 12 ? 'AM' : 'PM' }}</th><th class="num">Worked</th><th class="num">System</th><th class="num">Break</th><th class="num">Free</th><th class="num">To-dos left</th><th></th></tr></thead>
         <tbody>
         @forelse($team['rows'] as $r)
             <tr>
@@ -66,20 +67,22 @@
                     <small>@if($r['in'])In {{ $r['in'] }}{{ $r['late'] ? ', '.$dur($r['late']).' late' : '' }}{{ $r['out'] ? ', out '.$r['out'] : '' }}@endif</small>
                     @endif
                 </td>
+                <td style="min-width:170px;">@include('production.performance._sys', ['sys' => $r['system']])</td>
                 <td>@if($r['day']['segments'])@include('production.performance._strip', ['day' => $r['day'], 'date' => $today])@endif</td>
                 <td class="num">{{ $dur(($r['day']['job'] + $r['day']['todo']) / 60) }}</td>
+                <td class="num">{{ $dur($r['day']['system'] / 60) }}</td>
                 <td class="num">{{ $dur($r['day']['break'] / 60) }}</td>
                 <td class="num">{{ $dur($r['day']['free'] / 60) }}</td>
                 <td class="num">{{ $r['waiting_todos'] + $r['overdue'] }}@if($r['overdue'])<br><span class="pp-bad">{{ $r['overdue'] }} overdue</span>@endif</td>
                 <td class="num"><button type="button" class="pp-btn {{ $r['state'] === 'free' ? 'main' : '' }}" onclick="Assign.open({{ $r['id'] }})">Assign work</button>@if($r['waiting_todos'] + $r['overdue'] + $r['jobs_open'] || $r['state'] === 'working')<br><button type="button" class="pp-btn" style="margin-top:6px;" onclick="Handover.open({{ $r['id'] }})">Give work to others</button>@endif</td>
             </tr>
         @empty
-            <tr><td colspan="9" class="pp-empty">No staff yet. Add people to the sections in Team &amp; Sections.</td></tr>
+            <tr><td colspan="11" class="pp-empty">No staff yet. Add people to the sections in Team &amp; Sections.</td></tr>
         @endforelse
         </tbody>
     </table>
     </div>
-    <div class="pp-legend"><span><i class="pp-job"></i>Production</span><span><i class="pp-todo"></i>To-do</span><span><i class="pp-break"></i>Break</span><span><i class="pp-free"></i>Free</span></div>
+    <div class="pp-legend"><span><i class="pp-job"></i>Production</span><span><i class="pp-todo"></i>To-do</span><span><i class="pp-system"></i>In the system</span><span><i class="pp-break"></i>Break</span><span><i class="pp-free"></i>Free</span></div>
 </div>
 
 <div class="pp-card">

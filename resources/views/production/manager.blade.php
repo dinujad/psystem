@@ -110,6 +110,8 @@
             <span><b>Tell the customer when the job is handed over</b><small>Not sent for a Fardar parcel. That one has its own message.</small></span></label>
         <label><input type="checkbox" name="remind_jobs" value="1" @checked($settings['remind_jobs'])>
             <span><b>Remind about stuck jobs every morning</b><small>One WhatsApp message to the managers and section heads: late jobs, due today or tomorrow, on hold, not started, finished but not moved on.</small></span></label>
+        <label><input type="checkbox" name="day_summary" value="1" @checked($settings['day_summary'])>
+            <span><b>Summary of the day in the evening</b><small>One WhatsApp message to the managers after 7 PM: for every person the work, breaks, free time, time in the system, jobs and to-dos finished.</small></span></label>
         <label><input type="checkbox" name="todo_messages" value="1" @checked($settings['todo_messages'])>
             <span><b>To-do messages</b><small>To the employee when the time is nearly over, when it is time to start and when a to-do is late. To the person who gave the to-do when it is finished or late.</small></span></label>
         <div class="pm-numbers">
